@@ -1,0 +1,20 @@
+# Keep this repository separate from the player's local data.
+/Saves/
+/TestProfile/
+/dist/
+/bin/
+/obj/
+*.tjs
+*.bak
+*.tmp
+*.exe
+*.dll
+*.pdb
+*.log
+*.zip
+*.ini
+*.user
+.vs/
+.vscode/
+Thumbs.db
+Desktop.ini
