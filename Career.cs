@@ -53,7 +53,11 @@ internal class Career {
         if(!Valid) throw new InvalidDataException(Ui.Pick("这份进度尚未稳定", "Progress is still changing"));
         Directory.CreateDirectory(dir);
         string name=DateTime.Now.ToString("yyyyMMdd-HHmmss-fff",CultureInfo.InvariantCulture)+(partial?"-partial":auto?"-auto":"-manual")+".tjs";
-        string path=Path.Combine(dir,name), temp=path+".tmp";
+        string path=Path.Combine(dir,name);
+        // Keep the suffix that indicates a partial save, even on timestamp collisions.
+        if(File.Exists(path) || File.Exists(path+".txt") || File.Exists(path+".tmp"))
+            path=Path.Combine(dir,name.Insert(name.LastIndexOf('-'),"-"+Guid.NewGuid().ToString("N").Substring(0,8)));
+        string temp=path+".tmp";
         using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
             byte[] bytes=Encode(Data);
             f.Write(bytes,0,bytes.Length); f.Flush(true);

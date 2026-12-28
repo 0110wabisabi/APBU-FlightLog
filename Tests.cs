@@ -30,6 +30,43 @@ class Tests {
     Test(Game.ReadCrew(host,roster,read)=="阿澈、Milo","roster excludes host and invalid name");
     Test(Game.ReadCrew(512,roster,read)=="","unconfirmed host ignored");
  }
+ static void TestSaveSlots(string dir){
+    string folder=Path.Combine(dir,Path.GetRandomFileName());
+    string trash=Path.Combine(folder,"Trash");
+    string path=Sample().Save(folder,false,true);
+    var bytes=File.ReadAllBytes(path);
+    File.WriteAllText(path+".txt","Milo、晴\r\n晚班\r\n第二行");
+    var source=new SaveSlot(path);
+    Test(source.Title==source.Day && source.Info.Friends=="Milo、晴" && source.Info.Memo=="晚班\r\n第二行","old untitled journal");
+    source.Info.Title="巴黎 / 返航";
+    source.Info.Write(path);
+    source=new SaveSlot(path);
+    Test(source.Matches(new[]{"巴黎","mILO","晚班","第2天","途中",source.Time.ToString("yyyy-MM-dd")})
+        && !source.Matches(new[]{"巴黎","XYZ"}),"search title, crew, notes, day, kind and date");
+    var copy=new SaveSlot(source.Duplicate());
+    Test(copy.Path!=path && copy.Partial && copy.Info.Title.Contains("副本") && copy.Info.Memo==source.Info.Memo &&
+        copy.Info.Friends==source.Info.Friends && File.ReadAllBytes(copy.Path).SequenceEqual(bytes),"independent partial copy");
+    copy.Info.Title="改名";
+    copy.Info.Write(copy.Path);
+    Test(Journal.Read(path).Title=="巴黎 / 返航" && bytes.SequenceEqual(File.ReadAllBytes(path)),"rename leaves original intact");
+    string moved=copy.MoveTo(trash);
+    Test(!File.Exists(copy.Path) && !File.Exists(copy.Path+".txt") && File.Exists(moved) && Journal.Read(moved).Title=="改名","trash carries notes");
+    var deleted=new SaveSlot(moved);
+    File.WriteAllText(copy.Path+".txt","existing");
+    bool blocked=false;
+    try{deleted.MoveTo(folder);}catch(IOException){blocked=true;}
+    Test(blocked && File.ReadAllText(copy.Path+".txt")=="existing" && File.Exists(moved),"restore collision blocked");
+    File.Delete(copy.Path+".txt");
+    var restored=new SaveSlot(deleted.MoveTo(folder));
+    Test(restored.Info.Title=="改名" && restored.C.Data.SequenceEqual(source.C.Data),"restore progress and title");
+    blocked=false;
+    using(var locked=File.Open(restored.Path,FileMode.Open,FileAccess.Read,FileShare.Read)){
+        try{restored.MoveTo(trash);}catch(IOException){blocked=true;}
+    }
+    Test(blocked && File.Exists(restored.Path) && Journal.Read(restored.Path).Title=="改名" && !File.Exists(moved+".txt"),"locked save rolls back notes");
+    var bare=new SaveSlot(Sample().Save(folder,true));
+    Test(new SaveSlot(bare.MoveTo(trash)).MoveTo(folder)==bare.Path,"trash and restore without notes");
+ }
  static int Main(string[] args){
     try {
         string dir=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"TestProfile","TestSaves");
@@ -49,6 +86,7 @@ class Tests {
         var path=c.Save(dir,false);var saved=Career.Read(path);
         Test(saved.Data.SequenceEqual(c.Data),"roundtrip");
         TestCrew();
+        TestSaveSlots(dir);
         var originalFile=File.ReadAllBytes(path);
         var note=Journal.Read(path);
         Test(!note.Damaged && note.Friends=="" && note.Memo=="","old save without notes");

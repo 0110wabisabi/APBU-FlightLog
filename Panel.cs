@@ -61,23 +61,31 @@ class Panel : Form {
         box.ForeColor=navy;
         Place(box,x,y,w,h);
     }
-    class Slot{
-        public string Path;
-        public Career C;
-        public Journal Info;
-        public DateTime Time;
-        public bool Partial{get{return Path.EndsWith("-partial.tjs");}}
-        public string Kind{get{return Partial?Ui.Pick("途中","Partial"):Path.EndsWith("-auto.tjs")?Ui.Pick("自动","Auto"):Ui.Pick("手动","Manual");}}
-        public string Day{get{return String.Format(Ui.Pick("第 {0} 天","Day {0}"),C.Day);}}
-        public override string ToString(){return Day+"  "+Time.ToString("MM-dd HH:mm:ss")+"  "+Kind;}
+    static readonly string Trash=Path.Combine(Saves,"Trash");
+    readonly System.Collections.Generic.List<SaveSlot> slots=new System.Collections.Generic.List<SaveSlot>();
+    readonly TextBox search=new TextBox(),saveTitle=new TextBox();
+    Button duplicate,remove,trashButton;
+    Label local;
+    bool inTrash,changingSearch;
+    SaveSlot Current {get{return list.SelectedItem as SaveSlot;}}
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    static extern IntPtr SendMessage(IntPtr hwnd,int msg,IntPtr wparam,string value);
+    void SetHints(){
+        SendMessage(search.Handle,0x1501,(IntPtr)1,Ui.Pick("搜索名称、好友、备注、日期","Name, crew, notes, date"));
+        SendMessage(saveTitle.Handle,0x1501,(IntPtr)1,Current==null?"":inTrash?Ui.Pick("未命名","Untitled"):Ui.Pick("输入存档名称","Enter a save name"));
     }
-    Slot Current {get{return list.SelectedItem as Slot;}}
+    protected override bool ProcessCmdKey(ref Message message,Keys key){
+        if(key==(Keys.Control|Keys.F) && !saveKey.Focused && !linkKey.Focused){search.Focus();search.SelectAll();return true;}
+        if(key==Keys.Escape && search.Focused){search.Clear();return true;}
+        if(key==Keys.Delete && list.Focused && !inTrash){Run(ManageTrash);return true;}
+        return base.ProcessCmdKey(ref message,key);
+    }
     readonly TextBox friends=new TextBox(),memo=new TextBox();
     readonly Timer writeTimer=new Timer{Interval=550};
     readonly Font rowFont=new Font("Microsoft YaHei UI",10,FontStyle.Bold);
     readonly Font smallFont=new Font("Microsoft YaHei UI",9);
-    Label dayLabel,selectedTime,figures,editStatus,slotHint;
-    Slot editing;
+    Label dayLabel,selectedTime,figures,editStatus,slotHint,crewHint;
+    SaveSlot editing;
     bool loading,dirty,refreshing;
     float scale=1;
     int Px(int value){return (int)Math.Round(scale*value);}
@@ -91,7 +99,8 @@ class Panel : Form {
         Palette.Round(g,new Rectangle(22,209,342,354),18,Color.White);
         Palette.Round(g,new Rectangle(380,209,510,354),18,Color.White);
         Palette.Round(g,new Rectangle(22,579,868,54),16,Color.White);
-        foreach(var rect in new[]{new Rectangle(402,349,466,34),new Rectangle(402,418,466,72),
+        foreach(var rect in new[]{new Rectangle(39,263,208,34),new Rectangle(519,222,349,34),
+            new Rectangle(402,349,466,34),new Rectangle(402,418,466,72),
             new Rectangle(144,590,220,32),new Rectangle(626,590,242,32)})
             Palette.Round(g,rect,9,Palette.Mist);
         using(var pen=new Pen(Color.FromArgb(232,234,239))){
@@ -101,7 +110,7 @@ class Panel : Form {
     }
     void DrawSave(object sender,DrawItemEventArgs e){
         if(e.Index<0 || e.Index>=list.Items.Count)return;
-        var s=(Slot)list.Items[e.Index];
+        var s=(SaveSlot)list.Items[e.Index];
         var g=e.Graphics;
         g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         bool selected=(e.State&DrawItemState.Selected)!=0;
@@ -110,12 +119,12 @@ class Panel : Form {
         r.Inflate(-Px(2),-Px(2));
         if(selected)Palette.Round(g,r,Px(11),Palette.Selection);
         int x=r.X+Px(12),y=r.Top+Px(6),w=r.Width-Px(24);
-        Palette.Text(g,s.Day,rowFont,new Rectangle(x,y,Px(95),Px(22)),selected?teal:navy);
+        Palette.Text(g,s.Title,rowFont,new Rectangle(x,y,w-Px(116),Px(22)),selected?teal:navy);
         Palette.Text(g,s.Time.ToString("MM/dd  HH:mm:ss"),smallFont,new Rectangle(x+w-Px(112),y,Px(112),Px(22)),muted);
         string summary=s.Info.Memo.Trim().Replace("\r","").Replace("\n"," ");
         if(summary.Length==0)summary=s.Info.Friends;
         if(summary.Length==0)summary=Ui.Pick("现金 ","Cash ")+s.C.Money.ToString("N0");
-        Palette.Text(g,s.Kind+"  ·  "+summary,smallFont,new Rectangle(x,y+Px(23),w,Px(21)),muted);
+        Palette.Text(g,(s.Title==s.Day?"":s.Day+"  ·  ")+s.Kind+"  ·  "+summary,smallFont,new Rectangle(x,y+Px(23),w,Px(21)),muted);
     }
     Panel(){
         preferences=new Preferences(Dir);
@@ -150,24 +159,38 @@ class Panel : Form {
         Place(pin,284,151,202,33);
         Place(chat,510,151,358,33);
         foreach(var box in new[]{auto,pin,chat})box.BackColor=Color.White;
-        var local=Caption("",39,223,123,31,11,navy,true);
+        local=Caption("",39,223,127,31,11,navy,true);
         var refresh=Btn(168,222,70,30,false,delegate{RefreshList(Current==null?null:Current.Path);});
-        var folder=Btn(245,222,104,30,false,delegate{Process.Start(Saves);});
+        var folder=Btn(245,222,104,30,false,delegate{Process.Start(inTrash?Trash:Saves);});
+        Field(search,50,271,186,22);
+        search.AccessibleName="搜索存档 / Search saves";
+        search.MaxLength=120;
+        search.TextChanged+=delegate{
+            if(!changingSearch)FilterList(Current==null?null:Current.Path);
+        };
+        trashButton=Btn(254,263,95,34,false,delegate{RefreshList(null,true,!inTrash);});
         list.BackColor=Color.White;
         list.BorderStyle=BorderStyle.None;
         list.IntegralHeight=false;
         list.DrawMode=DrawMode.OwnerDrawFixed;
         list.DrawItem+=DrawSave;
-        Place(list,32,262,322,289);
+        Place(list,32,306,322,240);
         list.SelectedIndexChanged+=delegate{if(!refreshing)ShowSlot();};
-        list.DoubleClick+=delegate{if(Current!=null && pending==null)Run(Restore);};
-        dayLabel=Caption("",400,220,175,38,16,navy,true);
-        selectedTime=Caption("",576,228,293,25,9,muted);
+        list.DoubleClick+=delegate{if(!inTrash && Current!=null && pending==null)Run(Restore);};
+        dayLabel=Caption("",400,220,118,38,13,navy,true);
+        Field(saveTitle,530,230,327,22);
+        saveTitle.AccessibleName="存档名称 / Save name";
+        saveTitle.MaxLength=80;
+        saveTitle.TextChanged+=EditChanged;
+        saveTitle.KeyDown+=delegate(object source,KeyEventArgs e){
+            if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;FlushEdits();}
+        };
+        selectedTime=Caption("",640,284,229,24,9,muted);
         selectedTime.TextAlign=ContentAlignment.MiddleRight;
         figures=Caption("",401,260,468,25,10,navy);
-        detail=Caption("",401,284,468,24,9,muted);
+        detail=Caption("",401,284,238,24,9,muted);
         var crewTitle=Caption("",401,319,140,27,10,navy,true);
-        var crewHint=Caption("",547,320,320,25,9,muted);
+        crewHint=Caption("",547,320,320,25,9,muted);
         crewHint.TextAlign=ContentAlignment.MiddleRight;
         Field(friends,413,357,444,22);
         friends.MaxLength=8192;
@@ -184,8 +207,10 @@ class Panel : Form {
         friends.TextChanged+=EditChanged;
         memo.TextChanged+=EditChanged;
         writeTimer.Tick+=delegate{FlushEdits();};
-        slotHint=Caption("",401,500,296,48,9,muted);
-        recover=Btn(705,507,163,38,true,Restore);
+        slotHint=Caption("",401,490,468,22,8.5f,muted);
+        duplicate=Btn(402,513,119,36,false,Duplicate);
+        remove=Btn(530,513,112,36,false,ManageTrash);
+        recover=Btn(705,513,163,36,true,Restore);
         var saveLabel=Caption("",42,592,101,28,9,muted);
         var linkLabel=Caption("",488,592,137,28,9,muted);
         Field(saveKey,156,597,196,21);
@@ -197,10 +222,10 @@ class Panel : Form {
         note=Caption(Ui.Pick("快捷键在游戏前台生效。","Shortcuts work while the game has focus."),25,636,864,33,9,muted,false,false);
         floating=new FloatingLog(this);
         updateLabels=delegate {
-            Text=Ui.Pick("飞行日志","FlightLog")+"  1.3.0   /   ALL PASSENGERS BUCKLE UP Demo";
+            Text=Ui.Pick("飞行日志","FlightLog")+"  1.4.0   /   ALL PASSENGERS BUCKLE UP Demo";
             title.Text=Ui.Pick("飞行日志","FlightLog");
             crewTitle.Text=Ui.Pick("共玩好友","Played with");
-            crewHint.Text=Ui.Pick("联机存档时自动记录，可手动修改","Captured in multiplayer · Editable");
+            crewHint.Text=CrewHint();
             memoTitle.Text=Ui.Pick("存档备注","Notes");
             syncing=true;
             language.SelectedIndex=Ui.English?1:0;
@@ -217,7 +242,7 @@ class Panel : Form {
             saveKey.Text=Preferences.Label(preferences.SaveKey);
             linkKey.Text=Preferences.Label(preferences.InviteKey);
             launch.Text=Ui.Pick("启动游戏","Start game");
-            local.Text=Ui.Pick("本地存档", "Local saves");
+            duplicate.Text=Ui.Pick("创建副本","Duplicate");
             refresh.Text=Ui.Pick("刷新", "Refresh");
             folder.Text=Ui.Pick("打开文件夹", "Open folder");
         };
@@ -225,7 +250,7 @@ class Panel : Form {
         language.SelectedIndexChanged+=UpdateOptions;
         pin.CheckedChanged+=UpdateOptions;
         chat.CheckedChanged+=UpdateOptions;
-        record.Enabled=recover.Enabled=join.Enabled=false;
+        record.Enabled=recover.Enabled=join.Enabled=duplicate.Enabled=remove.Enabled=false;
         ResumeLayout(true);
         timer.Tick+=delegate{Poll();};
         focusTimer.Tick+=delegate{
@@ -235,8 +260,8 @@ class Panel : Form {
         Shown+=delegate{
             scale=ClientSize.Width/912f;
             // Native controls can scale their heights twice when inherited fonts change.
-            list.ItemHeight=Px(57);
-            list.Height=5*list.ItemHeight;
+            list.ItemHeight=Px(60);
+            list.Height=4*list.ItemHeight;
             memo.Height=Px(58);
             var area=Screen.FromControl(this).WorkingArea;
             if(Height>area.Height || Width>area.Width){
@@ -254,7 +279,7 @@ class Panel : Form {
         };
         FormClosing+=delegate(object sender,FormClosingEventArgs args){
             if(!FlushEdits())args.Cancel=MessageBox.Show(this,
-                Ui.Pick("好友或备注未能保存。要放弃本次编辑并退出吗？","Could not save your notes. Discard these edits and quit?"),
+                Ui.Pick("存档信息未能保存。要放弃本次编辑并退出吗？","Could not save your notes. Discard these edits and quit?"),
                 Text,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes;
         };
         FormClosed+=delegate{
@@ -267,7 +292,7 @@ class Panel : Form {
         };
     }
     void EditChanged(object sender,EventArgs e){
-        if(loading || editing==null)return;
+        if(loading || editing==null || inTrash || editing.Info.Damaged)return;
         dirty=true;
         writeTimer.Stop();
         writeTimer.Start();
@@ -276,8 +301,9 @@ class Panel : Form {
     bool FlushEdits(){
         writeTimer.Stop();
         if(!dirty || editing==null)return true;
-        var info=new Journal{Friends=friends.Text,Memo=memo.Text};
+        var info=new Journal{Title=saveTitle.Text,Friends=friends.Text,Memo=memo.Text};
         try {
+            editing.Verify();
             info.Write(editing.Path);
             editing.Info=info;
             dirty=false;
@@ -292,6 +318,9 @@ class Panel : Form {
             return false;
         }
     }
+    string CrewHint(){
+        return inTrash?"":Ui.Pick("联机存档时自动记录，可手动修改","Captured in multiplayer · Editable");
+    }
     void ShowSlot(){
         if(!FlushEdits()){
             refreshing=true;
@@ -302,24 +331,37 @@ class Panel : Form {
         var s=Current;
         editing=s;
         loading=true;
-        bool readOnly=s==null || s.Info.Damaged;
-        friends.ReadOnly=memo.ReadOnly=readOnly;
+        bool readOnly=s==null || inTrash || s.Info.Damaged;
+        trashButton.Text=inTrash?Ui.Pick("返回存档","Back"):Ui.Pick("回收站","Trash");
+        crewHint.Text=CrewHint();
+        duplicate.Enabled=!readOnly;
+        remove.Text=inTrash?Ui.Pick("还原存档","Restore"):Ui.Pick("删除","Delete");
+        ((SoftButton)remove).Danger=!inTrash;
+        remove.Enabled=s!=null;
+        duplicate.Visible=!inTrash;
+        saveTitle.ReadOnly=friends.ReadOnly=memo.ReadOnly=readOnly;
+        string name=s==null?"":s.Info.Title;
+        if(saveTitle.Text!=name)saveTitle.Text=name;
+        SetHints();
         string names=s==null?"":s.Info.Friends;
         string notes=s==null?"":s.Info.Memo;
         if(friends.Text!=names)friends.Text=names;
         if(memo.Text!=notes)memo.Text=notes;
         loading=false;
-        dayLabel.Text=s==null?Ui.Pick("暂无存档","No saves"):s.Day;
+        dayLabel.Text=s!=null?s.Day:search.Text.Trim().Length!=0?Ui.Pick("无匹配","No match"):
+            inTrash?Ui.Pick("暂无记录","Empty"):Ui.Pick("暂无存档","No saves");
         selectedTime.Text=s==null?"":s.Kind+"    "+s.Time.ToString("yyyy/MM/dd  HH:mm:ss");
         figures.Text=s==null?"":String.Format(Ui.Pick("现金 {0:N0}      配额 {1:N0} / {2:N0}      剩余 {3} 班",
             "Cash {0:N0}    Quota {1:N0} / {2:N0}    Flights left {3}"),s.C.Money,s.C.Earned,s.C.Quota,s.C.Left);
-        slotHint.Text=s==null?Ui.Pick("保存进度后即可添加备注。","Save progress to start a note."):
+        slotHint.Text=s==null?(search.Text.Trim().Length>0?Ui.Pick("清空搜索框可查看全部记录。","Clear the search to see all saves."):
+            inTrash?Ui.Pick("回收站为空。","Trash is empty."):Ui.Pick("在游戏中保存进度即可新增存档。","Save progress in the game to create a save.")):
+            inTrash?Ui.Pick("还原后可继续编辑和读取。","Restore this save to edit or load it."):
             s.Partial?Ui.Pick("途中存档从机场恢复，当班需重飞。","Partial save. Replay this flight from the airport."):
             Ui.Pick("机场存档 · 读档后再邀请好友","Airport save · Invite friends after loading");
         detail.Text=s==null?"":s.C.Detail;
-        editStatus.ForeColor=readOnly?Color.Firebrick:muted;
-        editStatus.Text=s==null?"":readOnly?Ui.Pick("备注文件读取失败","Could not read notes"):
-            Ui.Pick("编辑后自动保存","Edits save automatically");
+        editStatus.ForeColor=s!=null && s.Info.Damaged?Color.Firebrick:muted;
+        editStatus.Text=s==null?"":s.Info.Damaged?Ui.Pick("备注文件读取失败","Could not read notes"):
+            inTrash?Ui.Pick("只读","Read only"):Ui.Pick("编辑后自动保存","Edits save automatically");
         UpdateRequest();
     }
     void SaveProgress(Scene scene,bool automatic){
@@ -332,13 +374,16 @@ class Panel : Form {
         }catch(Exception){incomplete=true;}
         if(scene.AtDesk)last=scene.Progress.Data;
         NotifyProgress(scene,false,automatic);
-        RefreshList((memo.Focused || friends.Focused) && Current!=null ? Current.Path : file);
+        bool keep=automatic && (inTrash || search.Text.Length>0 || memo.Focused || friends.Focused || saveTitle.Focused);
+        if(!keep)RefreshList(file,true,false);
+        else if(!inTrash)RefreshList(Current==null?null:Current.Path);
         if(incomplete)Tell(Ui.Pick("进度已保存，未能记录队友，请手动补填。","Progress saved. Please enter crew names manually."),true);
         else if(automatic)Tell(Ui.Pick("已自动保存第 ", "Autosaved day ")+scene.Progress.Day+Ui.Pick(" 天的机场进度。", " at the airport."));
         else Tell(scene.AtDesk?Ui.Pick("已保存机场进度。", "Airport progress saved."):Ui.Pick("已保存经营数值。读档会回到机场，当前航班须重飞。", "Progress saved. Replay this flight from the airport when you load."));
     }
     void UpdateRequest(){
-        recover.Enabled=pending!=null || Current!=null;
+        recover.Visible=!inTrash || pending!=null;
+        recover.Enabled=pending!=null || (!inTrash && Current!=null);
         recover.Text=pending==null?Ui.Pick("读取选中存档", "Load selected"):Ui.Pick("取消预约读档", "Cancel restore");
         if(pending!=null){
             guide.Text=String.Format(Ui.Pick("已预约第 {0} 天，等待独自进入新局机场。剩余 {1} 分钟，可随时取消。", "Day {0} queued. Enter the new airport alone within {1} min."),
@@ -351,24 +396,76 @@ class Panel : Form {
         pending=null;
         UpdateRequest();
     }
-    void RefreshList(string focus){
+    void FilterList(string focus){
         if(!FlushEdits())return;
-        Directory.CreateDirectory(Saves);
+        string[] terms=search.Text.Split((char[])null,StringSplitOptions.RemoveEmptyEntries);
         refreshing=true;
-        int invalid=0;list.BeginUpdate();
+        list.BeginUpdate();
         try{
             list.Items.Clear();
-            foreach(string path in Directory.GetFiles(Saves,"*.tjs").OrderByDescending(x=>x)){
-                try{
-                    var s=new Slot{Path=path,C=Career.Read(path),Time=File.GetLastWriteTime(path),Info=Journal.Read(path)};
-                    list.Items.Add(s);
-                    if(path==focus)list.SelectedItem=s;
-                }catch(IOException){invalid++;}catch(InvalidDataException){invalid++;}
+            foreach(var slot in slots){
+                if(!slot.Matches(terms))continue;
+                list.Items.Add(slot);
+                if(slot.Path==focus)list.SelectedItem=slot;
             }
             if(Current==null && list.Items.Count>0)list.SelectedIndex=0;
+            local.Text=(inTrash?Ui.Pick("回收站","Trash"):Ui.Pick("存档","Saves"))+"  "+
+                list.Items.Count+(terms.Length==0?"":" / "+slots.Count);
             ShowSlot();
         }finally{refreshing=false;list.EndUpdate();}
-        if(invalid>0)Tell(Ui.Pick("跳过 ", "Skipped ")+invalid+Ui.Pick(" 份损坏或不兼容的存档。", " incompatible or damaged saves."),true);
+    }
+    void RefreshList(string focus,bool clearSearch=false,bool? trash=null){
+        if(!FlushEdits())return;
+        bool next=trash??inTrash;
+        string folder=next?Trash:Saves;
+        Directory.CreateDirectory(folder);
+        string[] paths=Directory.GetFiles(folder,"*.tjs");
+        int invalid=0;
+        var found=new System.Collections.Generic.List<SaveSlot>();
+        foreach(string path in paths.OrderByDescending(x=>x)){
+            try{found.Add(new SaveSlot(path));}
+            catch(IOException){invalid++;}
+            catch(InvalidDataException){invalid++;}
+            catch(UnauthorizedAccessException){invalid++;}
+        }
+        slots.Clear();
+        slots.AddRange(found);
+        inTrash=next;
+        if(clearSearch){
+            changingSearch=true;
+            try{search.Clear();}finally{changingSearch=false;}
+        }
+        FilterList(focus);
+        if(invalid>0)Tell(Ui.Pick("跳过 ", "Skipped ")+invalid+Ui.Pick(" 份损坏、不可读或不兼容的存档。", " unreadable or incompatible saves."),true);
+    }
+    void Duplicate(){
+        if(Current==null || inTrash || !FlushEdits())return;
+        string path=Current.Duplicate();
+        RefreshList(path,true);
+        saveTitle.Focus();
+        saveTitle.SelectAll();
+        Tell(Ui.Pick("已创建独立副本，可以直接输入新名称。","Copy created. Type a name for this save."));
+    }
+    void ManageTrash(){
+        var s=Current;
+        if(s==null || !FlushEdits())return;
+        if(inTrash){
+            string restored=s.MoveTo(Saves);
+            RefreshList(restored,true,false);
+            Tell(Ui.Pick("已还原存档、好友和备注。","Save and notes restored."));
+            return;
+        }
+        if(pending!=null && pending.Path==s.Path){
+            Tell(Ui.Pick("这份存档已预约读取，请先取消预约。","Cancel the queued restore before deleting this save."),true);
+            return;
+        }
+        string prompt=s.ToString()+"\n"+s.C.Caption+"\n\n"+
+            Ui.Pick("将这份存档及其好友和备注移到回收站？可以随时还原。","Move this save and its notes to Trash? You can restore it later.");
+        if(MessageBox.Show(this,prompt,Ui.Pick("删除存档","Delete save"),MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+        s.MoveTo(Trash);
+        RefreshList(null);
+        Tell(Ui.Pick("已移到回收站，点击「回收站」可以还原。","Moved to Trash. Open Trash to restore it."));
     }
     void Tell(string message,bool warn=false){
         note.ForeColor=warn?Color.FromArgb(158,61,29):teal;
@@ -473,7 +570,8 @@ class Panel : Form {
     void Restore(){
         if(pending!=null){ClearRequest();Tell(Ui.Pick("已取消预约，没有写入游戏。", "Scheduled restore cancelled."));return;}
         if(!FlushEdits())return;
-        Slot slot=Current;
+        if(inTrash)return;
+        SaveSlot slot=Current;
         if(slot==null)return;
         Scene s=null;
         if(game!=null && !game.Ended){
@@ -481,7 +579,7 @@ class Panel : Form {
         }
         bool now=s!=null && s.CanLoad;
         var c=Career.Read(slot.Path);
-        string msg=(slot.Info.Friends.Length==0?"":Ui.Pick("共玩好友 ","Played with ")+
+        string msg=(slot.Title==slot.Day?"":slot.Title+"\n")+(slot.Info.Friends.Length==0?"":Ui.Pick("共玩好友 ","Played with ")+
             slot.Info.Friends.Substring(0,Math.Min(100,slot.Info.Friends.Length))+"\n")+c.Caption+"\n"+c.Detail+"\n\n"+
             (slot.Partial?Ui.Pick("这是途中记录。当班将重飞，已入账的收益可能重复。\n", "Partial save. Replaying this flight may duplicate earnings.\n"):"")+
             Ui.Pick("只恢复经营数值，航线、乘客和道具沿用新局。\n\n", "Only career values are restored. Routes, passengers and items use the new run.\n\n")+

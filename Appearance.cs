@@ -32,7 +32,7 @@ internal static class Palette {
 }
 
 internal sealed class SoftButton : Button {
-    public bool Primary;
+    public bool Primary,Danger;
     bool hover;
     public SoftButton(){
         FlatStyle=FlatStyle.Flat;
@@ -47,9 +47,10 @@ internal sealed class SoftButton : Button {
         g.SmoothingMode=SmoothingMode.AntiAlias;
         g.Clear(BackColor);
         Color fill=Primary?Palette.Blue:Palette.Mist;
-        Color text=Primary?Color.White:Palette.Blue;
+        Color text=Primary?Color.White:Danger?Color.FromArgb(192,43,48):Palette.Blue;
         if(!Enabled){fill=Color.FromArgb(236,239,243);text=Color.FromArgb(125,132,145);}
         else if(hover || Focused)fill=Primary?Color.FromArgb(0,83,191):Palette.Selection;
+        if(Enabled && Danger)fill=hover?Color.FromArgb(255,221,221):Color.FromArgb(255,241,241);
         Palette.Round(g,new RectangleF(0,0,Width-1,Height-1),Height*.30f,fill);
         TextRenderer.DrawText(g,Text,Font,ClientRectangle,text,TextFormatFlags.HorizontalCenter|
             TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine);
