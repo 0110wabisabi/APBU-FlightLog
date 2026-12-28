@@ -11,7 +11,7 @@ internal sealed class Journal {
     public bool Damaged;
     static readonly Encoding Utf8 = new UTF8Encoding(false,true);
 
-    // One UTF-8 companion file per save. Untitled v1.3 files start with the crew line.
+    // One UTF-8 companion file per save. Untitled files start with the crew line.
     public static Journal Read(string save) {
         string path=save+".txt";
         try {

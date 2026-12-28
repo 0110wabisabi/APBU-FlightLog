@@ -6,6 +6,10 @@ using System.Linq;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
 
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.2.0")]
+
 namespace FlightLog {
 class Panel : Form {
     static readonly string Dir=AppDomain.CurrentDomain.BaseDirectory;
@@ -222,7 +226,7 @@ class Panel : Form {
         note=Caption(Ui.Pick("快捷键在游戏前台生效。","Shortcuts work while the game has focus."),25,636,864,33,9,muted,false,false);
         floating=new FloatingLog(this);
         updateLabels=delegate {
-            Text=Ui.Pick("飞行日志","FlightLog")+"  1.4.0   /   ALL PASSENGERS BUCKLE UP Demo";
+            Text=Ui.Pick("飞行日志","FlightLog")+"  1.2.0   /   ALL PASSENGERS BUCKLE UP Demo";
             title.Text=Ui.Pick("飞行日志","FlightLog");
             crewTitle.Text=Ui.Pick("共玩好友","Played with");
             crewHint.Text=CrewHint();

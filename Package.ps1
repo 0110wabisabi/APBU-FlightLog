@@ -1,6 +1,6 @@
 ﻿# Build a full, self-contained release from an explicit source list.
 $ErrorActionPreference = 'Stop'
-$version = '1.4.0'
+$version = '1.2.0'
 $name = "FlightLog-v$version-win-x64-full"
 $dist = Join-Path $PSScriptRoot 'dist'
 $stage = Join-Path $dist ([Guid]::NewGuid().ToString('N'))
@@ -15,6 +15,8 @@ Push-Location $build
 try {
     & .\Build.cmd
     if ($LASTEXITCODE -ne 0) { throw "Build or tests failed ($LASTEXITCODE)" }
+    $productVersion = (Get-Item -LiteralPath '.\FlightLog.exe').VersionInfo.ProductVersion
+    if ($productVersion -ne $version) { throw "Version mismatch in FlightLog.exe ($productVersion)" }
     foreach ($file in ($files + 'FlightLog.exe')) {
         Copy-Item -LiteralPath (Join-Path $build $file) -Destination $bundle
     }
