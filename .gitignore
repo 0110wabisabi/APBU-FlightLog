@@ -5,6 +5,7 @@
 /bin/
 /obj/
 *.tjs
+*.tjs.txt
 *.bak
 *.tmp
 *.exe

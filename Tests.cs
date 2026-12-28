@@ -12,6 +12,24 @@ class Tests {
     Buffer.BlockCopy(data,0,b,0,b.Length);
     return new Career(b);
  }
+ static void TestCrew(){
+    var memory=new byte[8192];
+    Func<long,int,byte[]> read=(offset,count)=>memory.Skip((int)offset).Take(count).ToArray();
+    int host=1024;
+    string[] names={"阿澈","Milo","bad\nname"};
+    byte[] roster=new byte[32];
+    BitConverter.GetBytes((long)host).CopyTo(roster,8);
+    for(int i=0;i<names.Length;i++){
+        int player=2048+i*1024, text=6144+i*512;
+        BitConverter.GetBytes((long)player).CopyTo(roster,i==0?0:(i+1)*8);
+        BitConverter.GetBytes((long)text).CopyTo(memory,player+0x340);
+        BitConverter.GetBytes(names[i].Length+1).CopyTo(memory,player+0x348);
+        BitConverter.GetBytes(256).CopyTo(memory,player+0x34c);
+        System.Text.Encoding.Unicode.GetBytes(names[i]).CopyTo(memory,text);
+    }
+    Test(Game.ReadCrew(host,roster,read)=="阿澈、Milo","roster excludes host and invalid name");
+    Test(Game.ReadCrew(512,roster,read)=="","unconfirmed host ignored");
+ }
  static int Main(string[] args){
     try {
         string dir=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"TestProfile","TestSaves");
@@ -30,6 +48,19 @@ class Tests {
         var c=Sample();
         var path=c.Save(dir,false);var saved=Career.Read(path);
         Test(saved.Data.SequenceEqual(c.Data),"roundtrip");
+        TestCrew();
+        var originalFile=File.ReadAllBytes(path);
+        var note=Journal.Read(path);
+        Test(!note.Damaged && note.Friends=="" && note.Memo=="","old save without notes");
+        note.Memo="晚班 ☁\r\nNext flight";note.Friends="阿澈、Milo";
+        note.Write(path);
+        var result=Journal.Read(path);
+        Test(result.Memo==note.Memo && result.Friends==note.Friends,"UTF-8 crew and multiline notes");
+        note.Memo="";note.Friends="";
+        note.Write(path);
+        Test(Journal.Read(path).Memo=="" && Journal.Read(path).Friends=="","clear existing notes");
+        File.WriteAllBytes(path+".txt",new byte[]{0xc3,0x28});
+        Test(Journal.Read(path).Damaged && originalFile.SequenceEqual(File.ReadAllBytes(path)),"invalid notes isolated from save");
         Ui.English=true;
         Test(saved.Caption.StartsWith("Day 2") && saved.Detail.StartsWith("Cycle 1"),"English save details");
         Ui.English=false;

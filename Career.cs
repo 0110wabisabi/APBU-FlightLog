@@ -152,6 +152,38 @@ internal sealed class Game : IDisposable {
     long Ptr(long a){return BitConverter.ToInt64(Bytes(a,8),0);}
     int Num(long a){return BitConverter.ToInt32(Bytes(a,4),0);}
     long World(){return Ptr(Ptr(Ptr(image+0x9b81b08)+0xd78)+0x78);}
+    // Read the current roster only, and exclude the local controller's PlayerState.
+    public string Crew(Scene scene){
+        if(!scene.Online || scene.Players<=1 || scene.Players>128)return "";
+        if(World()!=scene.World || Ptr(scene.World+0x1b0)!=scene.State)return "";
+        long local=Ptr(Ptr(Ptr(scene.World+0x228)+0x38));
+        long host=Ptr(Ptr(local+0x30)+0x2b0);
+        long array=Ptr(scene.State+0x2c0);
+        if(host==0 || Num(scene.State+0x2c8)!=scene.Players)return "";
+        byte[] players=Bytes(array,8*scene.Players);
+        string crew=ReadCrew(host,players,Bytes);
+        if(World()!=scene.World || Ptr(scene.World+0x1b0)!=scene.State || Ptr(scene.State+0x2c0)!=array ||
+            Num(scene.State+0x2c8)!=scene.Players || !Bytes(array,players.Length).SequenceEqual(players))return "";
+        return crew;
+    }
+    internal static string ReadCrew(long host,byte[] players,Func<long,int,byte[]> read){
+        var names=new System.Collections.Generic.List<string>();
+        bool foundHost=false;
+        var type=read(host,8);
+        for(int i=0;i<players.Length;i+=8){
+            long player=BitConverter.ToInt64(players,i);
+            if(player==host){foundHost=true;continue;}
+            if(player==0 || !read(player,8).SequenceEqual(type))continue;
+            byte[] field=read(player+0x340,16);
+            int length=BitConverter.ToInt32(field,8);
+            if(length<2 || length>256 || length>BitConverter.ToInt32(field,12))continue;
+            byte[] value=read(BitConverter.ToInt64(field,0),length*2);
+            if(value[value.Length-1]!=0 || value[value.Length-2]!=0)continue;
+            string name=System.Text.Encoding.Unicode.GetString(value,0,value.Length-2).Trim();
+            if(name.Length>0 && !name.Any(char.IsControl))names.Add(name);
+        }
+        return foundHost?String.Join("、",names):"";
+    }
     // The exact build is checked above. Only inspect the local player's HUD.
     public bool ChatReady(Scene scene, bool open){
         if(scene==null || scene.World!=World() || Ptr(scene.World+0x1b0)!=scene.State)return false;

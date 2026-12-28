@@ -2,8 +2,8 @@
 setlocal
 cd /d "%~dp0"
 set "CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-"%CSC%" /nologo /platform:x64 /codepage:65001 /optimize+ /out:Tests.exe Career.cs Preferences.cs Tests.cs
+"%CSC%" /nologo /platform:x64 /codepage:65001 /optimize+ /out:Tests.exe Career.cs Preferences.cs Journal.cs Tests.cs
 if errorlevel 1 exit /b 1
 Tests.exe
 if errorlevel 1 exit /b 1
-"%CSC%" /nologo /platform:x64 /codepage:65001 /optimize+ /target:winexe /out:FlightLog.exe Career.cs Panel.cs Preferences.cs Shortcuts.cs ChatNotice.cs FloatingLog.cs
+"%CSC%" /nologo /platform:x64 /codepage:65001 /optimize+ /target:winexe /out:FlightLog.exe Career.cs Panel.cs Journal.cs Appearance.cs Preferences.cs Shortcuts.cs ChatNotice.cs FloatingLog.cs
