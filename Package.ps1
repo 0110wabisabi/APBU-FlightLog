@@ -1,12 +1,12 @@
 ﻿# Build a full, self-contained release from an explicit source list.
 $ErrorActionPreference = 'Stop'
-$version = '1.1.0'
+$version = '1.2.0'
 $name = "FlightLog-v$version-win-x64-full"
 $dist = Join-Path $PSScriptRoot 'dist'
 $stage = Join-Path $dist ([Guid]::NewGuid().ToString('N'))
 $build = Join-Path $stage 'build'
 $bundle = Join-Path $stage 'FlightLog'
-$files = @('README.md','CHANGELOG.md','使用说明.md','Career.cs','Panel.cs','Tests.cs','Build.cmd','Package.ps1')
+$files = @('README.md','CHANGELOG.md','使用说明.md','Career.cs','Panel.cs','Preferences.cs','SettingsDialog.cs','FloatingLog.cs','Tests.cs','Build.cmd','Package.ps1')
 New-Item -ItemType Directory -Path $build,$bundle -Force | Out-Null
 foreach ($file in $files) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $build

@@ -28,29 +28,29 @@ internal class Career {
         }
     }
     public Career(byte[] bytes) {
-        if (bytes.Length!=Size) throw new InvalidDataException("进度长度错误");
+        if (bytes.Length!=Size) throw new InvalidDataException(Ui.Pick("进度长度错误", "Invalid save length"));
         Data=(byte[])bytes.Clone();
         Data[6]=Data[7]=0; // compiler padding is never taken from a save
     }
     public string Caption {
-        get {return String.Format("第 {0} 天    现金 {1:N0}    配额 {2:N0} / {3:N0}    余 {4} 班",Day,Money,Earned,Quota,Left);}
+        get {return String.Format(Ui.Pick("第 {0} 天    现金 {1:N0}    配额 {2:N0} / {3:N0}    余 {4} 班", "Day {0}    Cash {1:N0}    Quota {2:N0} / {3:N0}    Flights left {4}"),Day,Money,Earned,Quota,Left);}
     }
     public string Detail {
-        get {return String.Format("周期 {0}    升级标记 {1}    救援绳 {2}",Rank+1,Data[4],Data[5]);}
+        get {return String.Format(Ui.Pick("周期 {0}    升级标记 {1}    救援绳 {2}", "Cycle {0}    Upgrades {1}    Rescue lines {2}"),Rank+1,Data[4],Data[5]);}
     }
     static byte[] Encode(byte[] b) {
         byte[] body = System.Text.Encoding.ASCII.GetBytes("TJC1"+Build).Concat(b).ToArray();
         using(var sha=SHA256.Create()) return body.Concat(sha.ComputeHash(body)).ToArray();
     }
     public static Career Read(string path) {
-        if(new FileInfo(path).Length!=72) throw new InvalidDataException("文件大小不符");
+        if(new FileInfo(path).Length!=72) throw new InvalidDataException(Ui.Pick("文件大小不符", "Unexpected file size"));
         byte[] file=File.ReadAllBytes(path);
         var c=new Career(file.Skip(12).Take(Size).ToArray());
-        if(!c.Valid || !file.SequenceEqual(Encode(c.Data))) throw new InvalidDataException("文件损坏或版本不匹配");
+        if(!c.Valid || !file.SequenceEqual(Encode(c.Data))) throw new InvalidDataException(Ui.Pick("文件损坏或版本不匹配", "Damaged or incompatible save"));
         return c;
     }
     public string Save(string dir,bool auto,bool partial=false) {
-        if(!Valid) throw new InvalidDataException("这份进度尚未稳定");
+        if(!Valid) throw new InvalidDataException(Ui.Pick("这份进度尚未稳定", "Progress is still changing"));
         Directory.CreateDirectory(dir);
         string name=DateTime.Now.ToString("yyyyMMdd-HHmmss-fff",CultureInfo.InvariantCulture)+(partial?"-partial":auto?"-auto":"-manual")+".tjs";
         string path=Path.Combine(dir,name), temp=path+".tmp";
@@ -73,12 +73,12 @@ internal class Scene {
     public bool CanLoad { get {return AtDesk && Players==1 && Progress.Fresh;} }
     public string LoadHint {
         get {
-            if(Players>1)return "请先独自开房，读档成功后再邀请好友。";
-            if(Staging)return "请点击 START FLIGHT 独自进入机场，先别选航班。";
-            if(Fired || Phase!=0 || Gate || Selected!=-1)return "请重新开局，在机场选航班之前恢复。";
-            if(!AtDesk)return "请等待机场和航班列表加载完成。";
-            if(!Progress.Fresh)return "当前已有进度，请另开第 1 天新局再恢复。";
-            return "可以读档，请先别选航班或邀请好友。";
+            if(Players>1)return Ui.Pick("请先独自开房，读档成功后再邀请好友。", "Start alone. Invite friends after loading.");
+            if(Staging)return Ui.Pick("请点击 START FLIGHT 独自进入机场，先别选航班。", "Click START FLIGHT alone, then wait at the airport.");
+            if(Fired || Phase!=0 || Gate || Selected!=-1)return Ui.Pick("请重新开局，在机场选航班之前恢复。", "Start a fresh run and load before selecting a flight.");
+            if(!AtDesk)return Ui.Pick("请等待机场和航班列表加载完成。", "Waiting for the airport and flight list.");
+            if(!Progress.Fresh)return Ui.Pick("当前已有进度，请另开第 1 天新局再恢复。", "Progress already exists. Start a fresh day 1 run.");
+            return Ui.Pick("可以读档，请先别选航班或邀请好友。", "Ready to load. Wait before picking a flight or inviting friends.");
         }
     }
     public bool Same(Scene b) {
@@ -100,7 +100,7 @@ internal sealed class LoadRequest {
     }
     public Career Verify(){
         var c=Career.Read(Path);
-        if(!c.Data.SequenceEqual(Progress.Data))throw new InvalidDataException("存档已变更，请重新选择");
+        if(!c.Data.SequenceEqual(Progress.Data))throw new InvalidDataException(Ui.Pick("存档已变更，请重新选择", "Save changed. Select it again."));
         return c;
     }
 }
@@ -127,26 +127,26 @@ internal sealed class Game : IDisposable {
             try {
                 if(onlyPid!=0 && p.Id!=onlyPid) continue;
                 if(!String.Equals(p.MainModule.FileName,wanted,StringComparison.OrdinalIgnoreCase)) continue;
-                if(process!=null) {process.Dispose(); throw new InvalidOperationException("请只保留一个游戏实例");}
+                if(process!=null) {process.Dispose(); throw new InvalidOperationException(Ui.Pick("请只保留一个游戏实例", "Please keep only one game instance open."));}
                 process=p;
             } finally {if(process!=p)p.Dispose();}
         }
-        if(process==null) throw new InvalidOperationException("等待从 Steam 启动 Demo");
+        if(process==null) throw new InvalidOperationException(Ui.Pick("等待从 Steam 启动 Demo", "Waiting for Steam to launch the demo"));
         try {
             using(var f=File.OpenRead(wanted))
             using(var sha=SHA256.Create())
                 if(BitConverter.ToString(sha.ComputeHash(f)).Replace("-","")!=Hash)
-                    throw new InvalidOperationException("游戏版本有变化，已停用读写。仅支持 Build "+Career.Build);
+                    throw new InvalidOperationException(Ui.Pick("游戏版本有变化，已停用读写。仅支持 Build ", "Incompatible game version. Supported build ")+Career.Build);
             image=process.MainModule.BaseAddress.ToInt64();
             reader=OpenProcess(ReadAccess,false,Pid);
-            if(reader.IsInvalid || Ended) throw new InvalidOperationException("无法读取当前游戏实例");
+            if(reader.IsInvalid || Ended) throw new InvalidOperationException(Ui.Pick("无法读取当前游戏实例", "Cannot read this game instance"));
         } catch {Dispose();throw;}
     }
     byte[] Bytes(long at,int n) {
         IntPtr count;
         byte[] b=new byte[n];
         if(at<65536 || at>0x7fffffffffffL-n || !ReadProcessMemory(reader,(IntPtr)at,b,(IntPtr)n,out count) || count.ToInt64()!=n)
-            throw new InvalidOperationException("等待场景加载完成");
+            throw new InvalidOperationException(Ui.Pick("等待场景加载完成", "Waiting for the scene to load"));
         return b;
     }
     long Ptr(long a){return BitConverter.ToInt64(Bytes(a,8),0);}
@@ -154,13 +154,13 @@ internal sealed class Game : IDisposable {
     long World(){return Ptr(Ptr(Ptr(image+0x9b81b08)+0xd78)+0x78);}
     public Scene Snapshot(){
         long world=World(), mode=Ptr(world+0x1a8), state=Ptr(world+0x1b0);
-        if(state==0 || Ptr(state)!=image+0x85f2c68) throw new InvalidOperationException("等待进入单人或房主房间");
+        if(state==0 || Ptr(state)!=image+0x85f2c68) throw new InvalidOperationException(Ui.Pick("等待进入单人或房主房间", "Waiting for a solo or hosted session"));
         if(mode==0 || Ptr(mode)!=image+0x85ee6d8 || Ptr(mode+0x308)!=state || Ptr(state+0x2b0)!=mode || Bytes(state+0x168,1)[0]!=3)
-            throw new InvalidOperationException("仅支持单人或房主。非房主不写入进度");
+            throw new InvalidOperationException(Ui.Pick("仅支持单人或房主。非房主不写入进度", "Only a solo player or host can restore a save"));
         byte[] b=Bytes(state+0x300,0x108);
         int phase=b[0x11],players=Num(state+0x2c8);
         if(phase>7 || players<1 || players>128 || world!=World() || Ptr(world+0x1b0)!=state)
-            throw new InvalidOperationException("游戏场景切换中");
+            throw new InvalidOperationException(Ui.Pick("游戏场景切换中", "Changing scenes"));
         return new Scene{State=state,World=world,Plane=BitConverter.ToInt64(b,0x100),
             Progress=new Career(b.Skip(0x18).Take(Career.Size).ToArray()),Players=players,
             Staging=b[4]!=0,Phase=phase,Fired=b[0xc9]!=0,Gate=b[0xe4]!=0 || b[0xe5]!=0,
@@ -169,39 +169,39 @@ internal sealed class Game : IDisposable {
     public Scene Stable(){
         Scene a=Snapshot();
         Thread.Sleep(120);
-        if(!a.Same(Snapshot()))throw new InvalidOperationException("进度正在变化，请稍后再试");
+        if(!a.Same(Snapshot()))throw new InvalidOperationException(Ui.Pick("进度正在变化，请稍后再试", "Progress is changing. Try again shortly."));
         return a;
     }
     public void Restore(Scene before,Career c){
-        if(!before.CanLoad || !c.Valid || Ended)throw new InvalidOperationException("需房主独自在新局第 1 天，进入机场且尚未选航班");
+        if(!before.CanLoad || !c.Valid || Ended)throw new InvalidOperationException(Ui.Pick("需房主独自在新局第 1 天，进入机场且尚未选航班", "Start alone on day 1 and wait before choosing a flight."));
         using(var writer=OpenProcess(WriteAccess,false,Pid)){
-            if(writer.IsInvalid)throw new InvalidOperationException("游戏拒绝写入");
+            if(writer.IsInvalid)throw new InvalidOperationException(Ui.Pick("游戏拒绝写入", "Game denied the restore"));
             long at=before.State+0x318;
             byte[] target=(byte[])c.Data.Clone(),old=Bytes(at,Career.Size);
             target[6]=old[6]; target[7]=old[7];
-            if(Ended || !before.Same(Stable())) throw new InvalidOperationException("现场已变更，已取消读档");
+            if(Ended || !before.Same(Stable())) throw new InvalidOperationException(Ui.Pick("现场已变更，已取消读档", "Scene changed. Restore cancelled."));
             IntPtr done;
             if(!WriteProcessMemory(writer,(IntPtr)at,target,(IntPtr)target.Length,out done) || done.ToInt64()!=target.Length)
-                throw new InvalidOperationException("进度写入失败，请退出本局重新开房");
+                throw new InvalidOperationException(Ui.Pick("进度写入失败，请退出本局重新开房", "Restore failed. Please restart the session."));
         }
         Thread.Sleep(350);
         Scene after=Stable();
         if(after.State!=before.State || !after.AtDesk || !after.Progress.Data.SequenceEqual(c.Data))
-            throw new InvalidOperationException("未能验证读档，请退出本局并重开");
+            throw new InvalidOperationException(Ui.Pick("未能验证读档，请退出本局并重开", "Restore could not be verified. Restart the session."));
     }
     static void Check(long actual,long expected) {
-        if(actual!=expected) throw new InvalidOperationException("尚未识别 Steam 房间，请用原版邀请");
+        if(actual!=expected) throw new InvalidOperationException(Ui.Pick("尚未识别 Steam 房间，请用原版邀请", "Lobby unavailable. Use the in-game invite."));
     }
     public static string Link(long lobby,long owner){
         if((lobby>>32)!=0x01860000 || (uint)lobby==0 || (owner>>32)!=0x01100001 || (uint)owner==0)
-            throw new InvalidDataException("未识别有效的房间号或房主");
+            throw new InvalidDataException(Ui.Pick("未识别有效的房间号或房主", "Invalid lobby or host ID"));
         return "steam://joinlobby/5734740/"+lobby+"/"+owner;
     }
     long SteamID(long id){Check(Ptr(id),image+0x859cd28);return Ptr(id+0x10);}
     public string Invite(){int ignored;return Invite(out ignored);}
     public string Invite(out int capacity){
         Scene s=Snapshot();
-        if(!s.Online)throw new InvalidOperationException("当前为单人或离线，请从主菜单创建联机房间");
+        if(!s.Online)throw new InvalidOperationException(Ui.Pick("当前为单人或离线，请从主菜单创建联机房间", "Create an online lobby from the main menu."));
         long oss=Ptr(image+0x9cb9208);
         Check(Ptr(oss),image+0x859c8f0);
         long sessions=Ptr(oss+0xf8);
