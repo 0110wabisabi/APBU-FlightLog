@@ -16,6 +16,7 @@ internal sealed class Preferences {
     public Keys InviteKey = Keys.Control | Keys.Alt | Keys.J;
     public string Language = "zh";
     public bool Floating = true;
+    public bool Chat;
 
     public Preferences(string directory) {
         path = Path.Combine(directory, "FlightLogSettings.ini");
@@ -34,6 +35,7 @@ internal sealed class Preferences {
                 }
                 if (pair[0] == "Language" && pair[1] == "en") Language = "en";
                 if (pair[0] == "Floating") Floating = pair[1] != "False";
+                if (pair[0] == "Chat") Chat = pair[1] == "True";
             }
         } catch (IOException) { }
           catch (UnauthorizedAccessException) { }
@@ -56,7 +58,7 @@ internal sealed class Preferences {
     public void Save() {
         string temp = path + ".tmp";
         File.WriteAllLines(temp, new[] { "SaveShortcut=" + (int)SaveKey, "InviteShortcut=" + (int)InviteKey,
-            "Language=" + Language, "Floating=" + Floating });
+            "Language=" + Language, "Floating=" + Floating, "Chat=" + Chat });
         if (File.Exists(path)) File.Replace(temp, path, null);
         else File.Move(temp, path);
     }

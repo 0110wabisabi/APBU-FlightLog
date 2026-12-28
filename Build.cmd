@@ -6,4 +6,4 @@ set "CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if errorlevel 1 exit /b 1
 Tests.exe
 if errorlevel 1 exit /b 1
-"%CSC%" /nologo /platform:x64 /codepage:65001 /optimize+ /target:winexe /out:FlightLog.exe Career.cs Panel.cs Preferences.cs SettingsDialog.cs FloatingLog.cs
+"%CSC%" /nologo /platform:x64 /codepage:65001 /optimize+ /target:winexe /out:FlightLog.exe Career.cs Panel.cs Preferences.cs Shortcuts.cs ChatNotice.cs FloatingLog.cs

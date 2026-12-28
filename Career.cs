@@ -152,6 +152,17 @@ internal sealed class Game : IDisposable {
     long Ptr(long a){return BitConverter.ToInt64(Bytes(a,8),0);}
     int Num(long a){return BitConverter.ToInt32(Bytes(a,4),0);}
     long World(){return Ptr(Ptr(Ptr(image+0x9b81b08)+0xd78)+0x78);}
+    // The exact build is checked above. Only inspect the local player's HUD.
+    public bool ChatReady(Scene scene, bool open){
+        if(scene==null || scene.World!=World() || Ptr(scene.World+0x1b0)!=scene.State)return false;
+        long instance=Ptr(scene.World+0x228);
+        long local=Ptr(Ptr(instance+0x38));
+        long controller=Ptr(local+0x30);
+        long hud=Ptr(controller+0x358);
+        if(Ptr(hud)!=image+0x8612820 || Ptr(hud+0x2a8)!=controller)return false;
+        return Bytes(hud+0x5e0,1)[0]==(open?1:0) && (Ptr(hud+0x610)!=0)==open &&
+            Bytes(hud+0x6bc,1)[0]==0 && Bytes(hud+0x688,1)[0]==0;
+    }
     public Scene Snapshot(){
         long world=World(), mode=Ptr(world+0x1a8), state=Ptr(world+0x1b0);
         if(state==0 || Ptr(state)!=image+0x85f2c68) throw new InvalidOperationException(Ui.Pick("等待进入单人或房主房间", "Waiting for a solo or hosted session"));

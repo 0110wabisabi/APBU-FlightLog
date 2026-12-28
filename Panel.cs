@@ -16,6 +16,12 @@ class Panel : Form {
     readonly Timer focusTimer=new Timer{Interval=100};
     readonly ListBox list=new ListBox();
     readonly CheckBox auto=new CheckBox();
+    readonly CheckBox chat=new CheckBox(), pin=new CheckBox();
+    readonly ComboBox language=new ComboBox();
+    readonly TextBox saveKey=new TextBox(), linkKey=new TextBox();
+    ChatNotice notice;
+    bool syncing;
+    DateTime lastAnnouncement;
     Label status,score,note,detail;
     Button record,recover,join;
     Game game;
@@ -68,56 +74,83 @@ class Panel : Form {
         ClientSize=new Size(700,586); BackColor=Color.FromArgb(242,246,248);
         StartPosition=FormStartPosition.CenterScreen;
         var title=Line("",13,22,navy,38);
-        title.Width=345;
-        auto.Text=Ui.Pick("在机场自动存档", "Airport autosave"); auto.Checked=true; auto.ForeColor=teal;
-        Place(auto,509,18,168,30);
-        var settings=Btn("",381,13,105,muted,Settings);
+        title.Width=305;
+        join=Btn("",345,12,181,navy,Join);
+        language.DropDownStyle=ComboBoxStyle.DropDownList;
+        language.Items.AddRange(new object[]{"简体中文","English"});
+        Place(language,540,20,136,28);
+        auto.Checked=true;
+        Place(auto,24,239,169,34);
+        Place(pin,209,239,146,34);
+        Place(chat,370,239,306,34);
+        foreach(var box in new[]{auto,pin,chat})box.ForeColor=teal;
         status=Line(Ui.Pick("正在检查游戏", "Checking game"),57,15,teal);
         score=Line(Ui.Pick("从 Steam 开局后可读取进度", "Start a game from Steam to restore progress"),86,17,navy,32);
         record=Btn("",24,132,206,teal,SaveNow);
         recover=Btn(Ui.Pick("读取选中存档", "Load selected"),240,132,174,navy,Restore);
-        join=Btn("",424,132,252,navy,Join);
         guide=Line(Ui.Pick("可提前选择存档，点击「读取选中存档」预约恢复。", "Choose a save to schedule a restore."),181,14,teal);
         var partial=Line("",206,14,muted);
-        var local=Line("",245,17,navy);
-        local.Width=260;
-        launch=Btn(Ui.Pick("启动游戏", "Start game"),322,238,128,teal,delegate{
+        var local=Line("",288,17,navy);
+        local.Width=180;
+        launch=Btn(Ui.Pick("启动游戏", "Start game"),424,132,252,navy,delegate{
             if(game!=null && !game.Ended){Tell(Ui.Pick("游戏已启动，请切换到游戏。", "Switch to the running game."));return;}
             Process.Start(new ProcessStartInfo("steam://rungameid/5734740"){UseShellExecute=true});
             Tell(Ui.Pick("已请求 Steam 启动游戏。请选择单人或独自开房，再进入机场。", "Steam launch requested. Start alone and enter the airport."));
         });
-        var refresh=Btn("",460,238,80,muted,delegate{RefreshList(null);});
-        var folder=Btn("",550,238,126,muted,delegate{Process.Start(Saves);});
+        var refresh=Btn("",450,280,90,muted,delegate{RefreshList(null);});
+        var folder=Btn("",550,280,126,muted,delegate{Process.Start(Saves);});
         list.BackColor=Color.White;list.ForeColor=navy;list.BorderStyle=BorderStyle.FixedSingle;
         list.IntegralHeight=false; list.HorizontalScrollbar=true;
-        Place(list,24,290,652,138);
-        detail=Line("",433,14,muted);
+        Place(list,24,330,652,103);
+        detail=Line("",438,14,muted);
         list.SelectedIndexChanged+=delegate{ShowSlot();};
         list.DoubleClick+=delegate{if(Current!=null && pending==null)Run(Restore);};
-        var share=Line("",470,14,muted);
-        var room=Line("",495,14,muted);
+        var saveLabel=Line("",481,14,muted);
+        saveLabel.Width=120;
+        var linkLabel=Place(new Label{TextAlign=ContentAlignment.MiddleLeft,ForeColor=muted},362,481,121,28);
+        Place(saveKey,150,483,177,28);
+        Place(linkKey,493,483,183,28);
+        foreach(var box in new[]{saveKey,linkKey}){
+            box.ReadOnly=true;
+            box.BackColor=Color.White;
+            box.KeyDown+=CaptureShortcut;
+        }
         note=Line(Ui.Pick("请保持工具开启。快捷键仅在游戏前台时启用。", "Keep FlightLog open. Shortcuts work while the game has focus."),532,14,teal,44);
         floating=new FloatingLog(this);
         updateLabels=delegate {
-            Text=Ui.Pick("飞行日志","FlightLog")+"  1.2   /   ALL PASSENGERS BUCKLE UP Demo   ·   "+Career.Build;
+            Text=Ui.Pick("飞行日志","FlightLog")+"  1.2.1   /   ALL PASSENGERS BUCKLE UP Demo   ·   "+Career.Build;
             title.Text=Ui.Pick("飞行日志    /    房主工具","FlightLog   /   Host tools");
-            settings.Text=Ui.Pick("设置","Settings");
+            syncing=true;
+            language.SelectedIndex=Ui.English?1:0;
+            pin.Checked=preferences.Floating;
+            chat.Checked=preferences.Chat;
+            syncing=false;
+            pin.Text=Ui.Pick("悬浮日志窗","Floating log");
+            chat.Text=Ui.Pick("发送存档提示到游戏聊天（全队可见）","Send save notices to crew chat");
             auto.Text=Ui.Pick("在机场自动存档","Airport autosave");
-            record.Text=Ui.Pick("保存   ","Save   ")+Preferences.Label(preferences.SaveKey);
-            join.Text=Ui.Pick("复制链接   ","Copy link   ")+Preferences.Label(preferences.InviteKey);
+            record.Text=Ui.Pick("保存进度","Save progress");
+            join.Text=Ui.Pick("复制好友链接","Copy friend link");
+            saveLabel.Text=Ui.Pick("存档快捷键","Save shortcut");
+            linkLabel.Text=Ui.Pick("好友链接快捷键","Link shortcut");
+            saveKey.Text=Preferences.Label(preferences.SaveKey);
+            linkKey.Text=Preferences.Label(preferences.InviteKey);
             launch.Text=Ui.Pick("启动游戏","Start game");
             partial.Text=Ui.Pick("途中存档只保留经营数值。读档从机场重新选航班，无法恢复空中现场。", "Partial saves restore progress at the airport. You will fly the route again.");
             local.Text=Ui.Pick("本地存档", "Local saves");
             refresh.Text=Ui.Pick("刷新", "Refresh");
             folder.Text=Ui.Pick("打开文件夹", "Open folder");
-            share.Text=Ui.Pick("中途加入  /  仅分享给好友。若链接不可用，按 Esc → INVITE FRIENDS。", "Share only with friends. If joining fails, use Esc → INVITE FRIENDS.");
-            room.Text=Ui.Pick("房间需有空位并允许加入。好友掉线后可尝试 REJOIN LAST FLIGHT。", "An open seat is required. Disconnected friends can try REJOIN LAST FLIGHT.");
         };
         updateLabels();
+        language.SelectedIndexChanged+=UpdateOptions;
+        pin.CheckedChanged+=UpdateOptions;
+        chat.CheckedChanged+=UpdateOptions;
         record.Enabled=recover.Enabled=join.Enabled=false;
         ResumeLayout(true);
         timer.Tick+=delegate{Poll();};
-        focusTimer.Tick+=delegate{SetKeys(!busy && previous!=null && InGame());};
+        focusTimer.Tick+=delegate{
+            HandleChat();
+            SetKeys(!busy && previous!=null && InGame() && CanUseShortcuts());
+        };
         Shown+=delegate{
             list.Height=detail.Top-list.Top-6;
             floating.DisplayOn(Screen.FromControl(this));
@@ -173,8 +206,6 @@ class Panel : Form {
     void Tell(string message,bool warn=false){
         note.ForeColor=warn?Color.FromArgb(158,61,29):teal;
         note.Text=DateTime.Now.ToString("HH:mm:ss")+"   "+message;
-
-
     }
     void Run(Action action){
         if(busy)return;
@@ -187,17 +218,17 @@ class Panel : Form {
         if(on==keys)return;
         if(on){
             var bindings=new Bindings(Bindings.FilePath);
-            bool a=!bindings.Blocked(preferences.SaveKey) && SettingsDialog.Register(Handle,1,preferences.SaveKey);
-            bool b=!bindings.Blocked(preferences.InviteKey) && SettingsDialog.Register(Handle,2,preferences.InviteKey);
+            bool a=!bindings.Blocked(preferences.SaveKey) && Shortcuts.Register(Handle,1,preferences.SaveKey);
+            bool b=!bindings.Blocked(preferences.InviteKey) && Shortcuts.Register(Handle,2,preferences.InviteKey);
             if(!a || !b){
                 string key=Preferences.Label(a?preferences.InviteKey:preferences.SaveKey);
-                string warning=key+Ui.Pick(" 不可用，请在设置中检查冲突。"," unavailable. Check shortcuts in Settings.");
+                string warning=key+Ui.Pick(" 不可用，请检查主栏快捷键。"," unavailable. Check the shortcut fields.");
                 Tell(warning,true);
                 floating.Status(key+Ui.Pick(" 冲突"," conflict"));
             }
         }else{
-            SettingsDialog.UnregisterHotKey(Handle,1);
-            SettingsDialog.UnregisterHotKey(Handle,2);
+            Shortcuts.UnregisterHotKey(Handle,1);
+            Shortcuts.UnregisterHotKey(Handle,2);
         }
         keys=on;
     }
@@ -220,7 +251,7 @@ class Panel : Form {
                 ClearRequest();Tell(Ui.Pick("预约已过期，请重新选择存档。", "Restore expired. Choose a save again."),true);
             }
             if(game!=null && game.Ended){
-                game.Dispose();game=null;last=null;previous=null;
+                game.Dispose();game=null;last=null;previous=null;notice=null;
                 if(pending!=null){ClearRequest();Tell(Ui.Pick("游戏已关闭，预约已取消。", "Game closed. Restore cancelled."));}
             }
             if(game==null){
@@ -234,7 +265,7 @@ class Panel : Form {
                 bindingsChanged=modified;
                 SetKeys(false);
             }
-            SetKeys(InGame());
+            SetKeys(InGame() && previous!=null && CanUseShortcuts());
             int capacity=0;
             if(s.Online){try{game.Invite(out capacity);}catch(Exception){capacity=0;}}
             string seats=capacity>=s.Players?s.Players+"/"+capacity:s.Players.ToString();
@@ -255,7 +286,7 @@ class Panel : Form {
                 try{
                     var file=s.Progress.Save(Saves,true);
                     last=s.Progress.Data;
-                    floating.Status(Ui.Pick("已存档","Saved"));
+                    NotifyProgress(s,false,true);
                     RefreshList(file);Tell(Ui.Pick("已自动保存第 ", "Autosaved day ")+s.Progress.Day+Ui.Pick(" 天的机场进度。", " at the airport."));
                 }catch(Exception e){auto.Checked=false;Tell(Ui.Pick("自动存档暂停。", "Autosave paused. ")+e.Message,true);}
             }
@@ -274,7 +305,7 @@ class Panel : Form {
         var s=game.Stable();
         if(!s.CanSave)throw new InvalidOperationException(Ui.Pick("当前无法存档，请等候下一次进入机场", "Wait until the next airport to save"));
         string file=s.Progress.Save(Saves,false,!s.AtDesk);
-        floating.Status(Ui.Pick("已存档","Saved"));
+        NotifyProgress(s,false);
         if(s.AtDesk)last=s.Progress.Data;
         RefreshList(file);
         Tell(s.AtDesk?Ui.Pick("已保存机场进度。", "Airport progress saved."):Ui.Pick("已保存经营数值。读档会回到机场，当前航班须重飞。", "Progress saved. Replay this flight from the airport when you load."));
@@ -307,7 +338,7 @@ class Panel : Form {
     void ApplySave(Scene s,LoadRequest request){
         Career c=request.Verify();
         game.Restore(s,c);last=c.Data;
-        floating.Status(Ui.Pick("已导入","Imported"));
+        NotifyProgress(s,true);
         Tell(Ui.Pick("已读取并核对第 ", "Verified day ")+c.Day+Ui.Pick(" 天，现金 ", " with cash ")+c.Money.ToString("N0")+Ui.Pick("。现在可以邀请好友。", ". You can invite friends now."));
     }
     void Join(){
@@ -317,18 +348,70 @@ class Panel : Form {
         Clipboard.SetText(uri);
         Tell(Ui.Pick("已复制当前 Steam 房间链接，含房主 Steam ID。请私发给好友，用 Win+R 打开。", "Link copied with the host Steam ID. Share privately. Open with Win+R."));
     }
-    void Settings(){
-        SetKeys(false);
-        using(var dialog=new SettingsDialog(preferences)){
-            if(dialog.ShowDialog(this)!=DialogResult.OK)return;
-            preferences=dialog.Choice;
+    bool CanUseShortcuts(){
+        try {return game.ChatReady(previous,false);}
+        catch(InvalidOperationException){return false;}
+    }
+    void HandleChat(){
+        if(notice==null)return;
+        try{
+            if(!preferences.Chat || !notice.WaitForChat(game))notice=null;
+        }catch(InvalidOperationException){notice=null;}
+    }
+    void NotifyProgress(Scene scene,bool imported,bool automatic=false){
+        floating.Status(imported ? Ui.Pick("已导入","Imported") : Ui.Pick("已存档","Saved"));
+        if(!preferences.Chat || (automatic && DateTime.UtcNow-lastAnnouncement<TimeSpan.FromSeconds(5)))return;
+        if(notice!=null && !imported)return;
+        notice=new ChatNotice(scene,imported);
+        lastAnnouncement=DateTime.UtcNow;
+    }
+    void UpdateOptions(object sender,EventArgs args){
+        if(syncing)return;
+        var next=preferences.Copy();
+        next.Language=language.SelectedIndex==1?"en":"zh";
+        next.Floating=pin.Checked;
+        next.Chat=chat.Checked;
+        Run(delegate{
+            try{next.Save();}
+            catch{updateLabels();throw;}
+            preferences=next;
             Ui.English=preferences.Language=="en";
+            if(!preferences.Chat)notice=null;
             updateLabels();
-            floating.Configure(preferences.Floating);
-            RefreshList(Current==null?null:Current.Path);
-            retry=DateTime.MinValue;
-            Tell(Ui.Pick("设置已保存。","Settings saved."));
-        }
+            if(sender==pin || sender==language)floating.Configure(preferences.Floating);
+            if(sender==language){
+                RefreshList(Current==null?null:Current.Path);
+                retry=DateTime.MinValue;
+            }
+            Tell(Ui.Pick("已保存。点击下方快捷键框，按下新组合即可改键。","Saved. Click a shortcut field and press the new keys to rebind."));
+        });
+    }
+    void CaptureShortcut(object sender,KeyEventArgs e){
+        if(e.KeyCode==Keys.Tab || e.KeyCode==Keys.Escape)return;
+        e.SuppressKeyPress=true;
+        if(!Preferences.Valid(e.KeyData))return;
+        var key=e.KeyData;
+        Run(delegate{
+            SetKeys(false);
+            var next=preferences.Copy();
+            if(sender==saveKey)next.SaveKey=key;
+            else next.InviteKey=key;
+            if(next.SaveKey==next.InviteKey)
+                throw new InvalidOperationException(Ui.Pick("两个快捷键不能相同。","Choose two different shortcuts."));
+            var bindings=new Bindings(Bindings.FilePath);
+            string actions=bindings.Conflict(key);
+            if(bindings.Blocked(key))
+                throw new InvalidOperationException(actions==null?Ui.Pick("未读到游戏键位，请使用组合键。","Game controls unavailable. Use modifiers."):
+                    Ui.Pick("与游戏操作冲突，请换键或加入组合键。","Game conflict. Use another key or add a modifier. ")+actions);
+            if(!Shortcuts.Register(Handle,10,key))
+                throw new InvalidOperationException(Ui.Pick("快捷键已被系统或其他程序占用。","Shortcut is in use by another app."));
+            Shortcuts.UnregisterHotKey(Handle,10);
+            next.Save();
+            preferences=next;
+            updateLabels();
+            Tell(actions==null?Ui.Pick("快捷键已保存。","Shortcut saved."):
+                Ui.Pick("已保存组合键。主键也用于游戏操作 ","Saved. Base key also used by ")+actions,actions!=null);
+        });
     }
     [STAThread] static void Main(string[] args){
         SetProcessDPIAware();
