@@ -1,14 +1,15 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Diagnostics;
 using System.Drawing;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
 
-[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.5.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.5.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.2.5")]
 
 namespace FlightLog {
 class Panel : Form {
@@ -34,10 +35,15 @@ class Panel : Form {
     Label guide;
     Action updateLabels;
     Button launch;
+    readonly ToolTip paths=new ToolTip();
+    Task<string> installSearch;
+    string installDir;
+    bool waitingForGame;
+    DateTime nextSearch;
     FloatingLog floating;
     Preferences preferences;
     bool busy,keys;
-    byte[] last;
+    Career last;
     DateTime retry;
     DateTime bindingsChanged;
     static Color navy=Palette.Ink,teal=Palette.Blue,muted=Palette.Gray;
@@ -141,7 +147,12 @@ class Panel : Form {
         FormBorderStyle=FormBorderStyle.FixedSingle; MaximizeBox=false;
         ClientSize=new Size(912,676); BackColor=Color.FromArgb(245,246,249);
         StartPosition=FormStartPosition.CenterScreen;
-        Place(new FlightMark(),24,16,43,43);
+        Icon=new Icon(typeof(Panel),"FlightLog.ico");
+        var mark=Place(new PictureBox{SizeMode=PictureBoxSizeMode.Zoom},24,16,43,43);
+        using(var logo=new Icon(Icon,48,48))mark.Image=logo.ToBitmap();
+        var windowIcon=Icon;
+        var markImage=mark.Image;
+        Disposed+=delegate{markImage.Dispose();windowIcon.Dispose();};
         var title=Caption("",78,9,340,33,15,navy,true,false);
         status=Caption("",79,41,400,22,9,muted,false,false);
         join=Btn(482,21,144,35,false,Join,false);
@@ -152,8 +163,9 @@ class Panel : Form {
         Place(language,772,25,117,28);
         launch=Btn(637,21,122,35,true,delegate{
             if(game!=null && !game.Ended){Tell(Ui.Pick("游戏已启动，请切换到游戏。","Switch to the running game."));return;}
-            Process.Start(new ProcessStartInfo("steam://rungameid/5734740"){UseShellExecute=true});
-            Tell(Ui.Pick("已请求 Steam 启动游戏。请选择单人或独自开房，再进入机场。","Steam launch requested. Start alone and enter the airport."));
+            Process.Start(new ProcessStartInfo("steam://rungameid/"+SteamInstall.AppId){UseShellExecute=true});
+            retry=DateTime.MinValue;
+            Tell(Ui.Pick("已请求 Steam 启动游戏。联机请创建好友房，可先组队再到机场手动读档。","Steam launch requested. Host a friends lobby, gather the crew and load manually at the airport."));
         },false);
         score=Caption("",42,85,672,28,12,navy,true);
         guide=Caption("",42,113,682,22,9,muted);
@@ -164,7 +176,10 @@ class Panel : Form {
         Place(chat,510,151,358,33);
         foreach(var box in new[]{auto,pin,chat})box.BackColor=Color.White;
         local=Caption("",39,223,127,31,11,navy,true);
-        var refresh=Btn(168,222,70,30,false,delegate{RefreshList(Current==null?null:Current.Path);});
+        var refresh=Btn(168,222,70,30,false,delegate{
+            if(game==null)nextSearch=retry=DateTime.MinValue;
+            RefreshList(Current==null?null:Current.Path);
+        });
         var folder=Btn(245,222,104,30,false,delegate{Process.Start(inTrash?Trash:Saves);});
         Field(search,50,271,186,22);
         search.AccessibleName="搜索存档 / Search saves";
@@ -226,7 +241,7 @@ class Panel : Form {
         note=Caption(Ui.Pick("快捷键在游戏前台生效。","Shortcuts work while the game has focus."),25,636,864,33,9,muted,false,false);
         floating=new FloatingLog(this);
         updateLabels=delegate {
-            Text=Ui.Pick("飞行日志","FlightLog")+"  1.2.0   /   ALL PASSENGERS BUCKLE UP Demo";
+            Text=Ui.Pick("飞行日志","FlightLog")+"  1.2.5   /   ALL PASSENGERS BUCKLE UP Demo";
             title.Text=Ui.Pick("飞行日志","FlightLog");
             crewTitle.Text=Ui.Pick("共玩好友","Played with");
             crewHint.Text=CrewHint();
@@ -287,6 +302,7 @@ class Panel : Form {
                 Text,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes;
         };
         FormClosed+=delegate{
+            paths.Dispose();
             writeTimer.Dispose();rowFont.Dispose();smallFont.Dispose();
             timer.Dispose();
             focusTimer.Dispose();
@@ -360,8 +376,7 @@ class Panel : Form {
         slotHint.Text=s==null?(search.Text.Trim().Length>0?Ui.Pick("清空搜索框可查看全部记录。","Clear the search to see all saves."):
             inTrash?Ui.Pick("回收站为空。","Trash is empty."):Ui.Pick("在游戏中保存进度即可新增存档。","Save progress in the game to create a save.")):
             inTrash?Ui.Pick("还原后可继续编辑和读取。","Restore this save to edit or load it."):
-            s.Partial?Ui.Pick("途中存档从机场恢复，当班需重飞。","Partial save. Replay this flight from the airport."):
-            Ui.Pick("机场存档 · 读档后再邀请好友","Airport save · Invite friends after loading");
+            s.C.AirportText+(s.Partial?Ui.Pick(" · 当班重飞"," · Replay flight"):"");
         detail.Text=s==null?"":s.C.Detail;
         editStatus.ForeColor=s!=null && s.Info.Damaged?Color.Firebrick:muted;
         editStatus.Text=s==null?"":s.Info.Damaged?Ui.Pick("备注文件读取失败","Could not read notes"):
@@ -376,12 +391,13 @@ class Panel : Form {
             if(names.Length>0)new Journal{Friends=names}.Write(file);
             incomplete=scene.Online && scene.Players>1 && names.Length==0;
         }catch(Exception){incomplete=true;}
-        if(scene.AtDesk)last=scene.Progress.Data;
+        if(scene.AtDesk)last=scene.Progress;
         NotifyProgress(scene,false,automatic);
         bool keep=automatic && (inTrash || search.Text.Length>0 || memo.Focused || friends.Focused || saveTitle.Focused);
         if(!keep)RefreshList(file,true,false);
         else if(!inTrash)RefreshList(Current==null?null:Current.Path);
-        if(incomplete)Tell(Ui.Pick("进度已保存，未能记录队友，请手动补填。","Progress saved. Please enter crew names manually."),true);
+        if(scene.Progress.Manifest==null)Tell(Ui.Pick("已保存经营进度，未捕获机场清单，读档时货物可能不同。","Progress saved without an airport manifest. Cargo may differ."),true);
+        else if(incomplete)Tell(Ui.Pick("进度已保存，未能记录队友，请手动补填。","Progress saved. Please enter crew names manually."),true);
         else if(automatic)Tell(Ui.Pick("已自动保存第 ", "Autosaved day ")+scene.Progress.Day+Ui.Pick(" 天的机场进度。", " at the airport."));
         else Tell(scene.AtDesk?Ui.Pick("已保存机场进度。", "Airport progress saved."):Ui.Pick("已保存经营数值。读档会回到机场，当前航班须重飞。", "Progress saved. Replay this flight from the airport when you load."));
     }
@@ -390,11 +406,19 @@ class Panel : Form {
         recover.Enabled=pending!=null || (!inTrash && Current!=null);
         recover.Text=pending==null?Ui.Pick("读取选中存档", "Load selected"):Ui.Pick("取消预约读档", "Cancel restore");
         if(pending!=null){
-            guide.Text=String.Format(Ui.Pick("已预约第 {0} 天，等待独自进入新局机场。剩余 {1} 分钟，可随时取消。", "Day {0} queued. Enter the new airport alone within {1} min."),
+            guide.Text=previous!=null && previous.Players>1?
+                Ui.Pick("多人在场，预约不会执行。请取消预约，再在新局机场手动读档。","Crew present. Cancel the queue and load manually at the new airport."):
+                String.Format(Ui.Pick("已预约第 {0} 天，等待独自进入新局机场。剩余 {1} 分钟，可随时取消。", "Day {0} queued. Enter the new airport alone within {1} min."),
                 pending.Progress.Day,Math.Max(1,(int)Math.Ceiling((pending.Expires-DateTime.UtcNow).TotalMinutes)));
-        }else{
-            guide.Text=previous==null?Ui.Pick("选好存档，点击「读取选中存档」可提前预约。再启动游戏，独自进入机场。", "Choose a save and click Load selected. Start a fresh run alone."):previous.LoadHint;
-        }
+        }else if(waitingForGame && installDir!=null){
+            guide.Text=Ui.Pick("游戏目录  ","Game folder  ")+installDir;
+        }else if(previous==null){
+            guide.Text=Ui.Pick("单人可预约读档。联机可先在大厅组队，进第 1 天机场后由房主手动读档。", "Queue a solo load or gather your crew and load manually at the day 1 airport.");
+        }else if(!previous.AtDesk && !previous.Staging){
+            guide.Text=previous.SaveHint;
+        }else if(previous.Online && !previous.Progress.Fresh && previous.InviteProblem.Length>0){
+            guide.Text=previous.InviteProblem;
+        }else guide.Text=previous.AtDesk && !previous.Progress.Fresh?previous.SaveHint:previous.LoadHint;
     }
     void ClearRequest(){
         pending=null;
@@ -512,6 +536,28 @@ class Panel : Form {
         }
         base.WndProc(ref m);
     }
+    void ShowInstall(string directory){
+        if(installDir==directory)return;
+        installDir=directory;
+        paths.SetToolTip(launch,directory);
+        paths.SetToolTip(status,directory);
+    }
+    void CheckInstall(){
+        // Disconnected libraries can be slow. Never block process detection on them.
+        if(installSearch!=null && installSearch.IsCompleted){
+            if(installSearch.IsFaulted)Debug.WriteLine(installSearch.Exception);
+            ShowInstall(installSearch.Status==TaskStatus.RanToCompletion?installSearch.Result:null);
+            installSearch=null;
+        }
+        if(installSearch==null && DateTime.UtcNow>=nextSearch){
+            nextSearch=DateTime.UtcNow.AddMinutes(1);
+            installSearch=Task.Run(()=>SteamInstall.Find());
+        }
+        status.Text=installDir!=null?Ui.Pick("已找到 Demo · 启动后自动连接","Demo found · Auto-connect on launch"):
+            installSearch!=null?Ui.Pick("正在查找 Steam 游戏库…","Checking Steam libraries…"):
+            Ui.Pick("等待游戏启动 · 启动后自动识别","Waiting for the game to start");
+        score.Text=pending!=null?pending.Progress.Caption:Ui.Pick("点击「启动游戏」或从 Steam 启动，无需设置路径","Start the game here or via Steam. No setup needed.");
+    }
     void Poll(){
         if(busy)return;
         try{
@@ -520,12 +566,15 @@ class Panel : Form {
             }
             if(game!=null && game.Ended){
                 game.Dispose();game=null;last=null;previous=null;notice=null;
+                nextSearch=retry=DateTime.MinValue;
                 if(pending!=null){ClearRequest();Tell(Ui.Pick("游戏已关闭，预约已取消。", "Game closed. Restore cancelled."));}
             }
             if(game==null){
-                if(DateTime.UtcNow<retry){UpdateRequest();return;}
-                retry=DateTime.UtcNow.AddSeconds(4);
-                game=new Game(Path.GetFullPath(Path.Combine(Dir,"..")));
+                if(DateTime.UtcNow<retry)return;
+                waitingForGame=false;
+                retry=DateTime.UtcNow.AddSeconds(2);
+                game=new Game();
+                ShowInstall(game.InstallDirectory);
             }
             var s=game.Snapshot();
             DateTime modified=File.GetLastWriteTimeUtc(Bindings.FilePath);
@@ -534,11 +583,12 @@ class Panel : Form {
                 SetKeys(false);
             }
             SetKeys(InGame() && previous!=null && CanUseShortcuts());
-            int capacity=0;
-            if(s.Online){try{game.Invite(out capacity);}catch(Exception){capacity=0;}}
-            string seats=capacity>=s.Players?s.Players+"/"+capacity:s.Players.ToString();
-            status.Text=(s.Online?Ui.Pick("联机房主", "Host"):Ui.Pick("单人", "Solo"))+"   /   "+(s.Staging?Ui.Pick("机组大厅", "Crew room"):(Ui.English?EnglishPhases:Phases)[s.Phase])+"   /   "+seats+Ui.Pick(" 人    ·    ", " players    ·    ")+
-                (s.CanLoad?Ui.Pick("可以读档", "Ready to load"):s.AtDesk?Ui.Pick("机场存档点", "At airport"):s.CanSave?Ui.Pick("可保存经营数值", "Can save progress"):Ui.Pick("等待可存档阶段", "Waiting to save"));
+            string phase=s.Staging?Ui.Pick("机组大厅","Crew room"):(Ui.English?EnglishPhases:Phases)[s.Phase];
+            string state=s.CanLoad?Ui.Pick(" · 可读档"," · Ready"):
+                s.AtDesk?Ui.Pick(" · 机场存档点"," · At airport"):
+                s.CanSave?Ui.Pick(" · 可保存"," · Can save"):Ui.Pick(" · 等待可存档阶段"," · Waiting to save");
+            status.Text=(s.Online?Ui.Pick("房主 / ","Host / "):"")+phase+" / "+s.Seats+
+                (s.Online && (!s.CrewReady || s.InviteProblem.Length>0)?"":state);
             score.Text=s.Progress.Caption;
             record.Enabled=s.CanSave;join.Enabled=s.Online;
             if(pending!=null && pending.Ready(s,previous)){
@@ -549,27 +599,37 @@ class Panel : Form {
                 catch(Exception ex){Tell(Ui.Pick("自动读档已停止。", "Auto restore stopped. ")+ex.Message,true);}
                 return;
             }
-            bool changed=last==null || !s.Progress.Data.SequenceEqual(last);
+            bool changed=last==null || !s.Progress.Same(last);
             if(auto.Checked && s.AtDesk && !s.Progress.Fresh && s.Same(previous) && changed){
                 try{
                     SaveProgress(s,true);
                 }catch(Exception e){auto.Checked=false;Tell(Ui.Pick("自动存档暂停。", "Autosave paused. ")+e.Message,true);}
             }
             previous=s;
+        }catch(GameNotRunningException){
+            waitingForGame=true;
+            SetKeys(false);previous=null;record.Enabled=join.Enabled=false;
         }catch(Exception e){
             SetKeys(false);previous=null;record.Enabled=join.Enabled=false;
             status.Text=e.Message;
-            score.Text=pending!=null?pending.Progress.Caption:Ui.Pick("请独自进入新局机场，先不要选航班", "Enter the airport alone before selecting a flight.");
+            score.Text=pending!=null?pending.Progress.Caption:Ui.Pick("可在游戏中途打开工具，联机请由房主保存。", "Open during a flight. Only the host can save online.");
         }finally{
-            launch.Enabled=game==null;
+            if(waitingForGame)CheckInstall();
+            launch.Enabled=game==null && waitingForGame;
             UpdateRequest();
             if(pending!=null && previous!=null && !previous.CanLoad)score.Text=previous.LoadHint;
         }
     }
     void SaveNow(){
         var s=game.Stable();
-        if(!s.CanSave)throw new InvalidOperationException(Ui.Pick("当前无法存档，请等候下一次进入机场", "Wait until the next airport to save"));
+        if(!s.CanSave)throw new InvalidOperationException(s.SaveHint);
         SaveProgress(s,false);
+    }
+    static string RestorePrompt(Scene s,bool now){
+        if(!now)return (s==null?Ui.Pick("请从 Steam 启动游戏。", "Start the demo via Steam."):s.LoadHint)+
+            Ui.Pick("\n预约仅在独自进入新局第 1 天机场、未选航班时执行一次。\n多人请先在大厅组队，进入机场后手动读取。\n\n确认预约读档（15 分钟内有效）？", "\nAuto-load only when alone at a fresh airport before choosing a flight.\nWith friends, gather in the lobby and load manually at the airport.\n\nQueue for 15 minutes?");
+        if(s.Players>1)return String.Format(Ui.Pick("当前共 {0} 人。读档会改变全队进度，请所有人暂停操作。\n工具仅核对房主端，队友可能不同步。确认现在读取？","This changes progress for all {0} players. Have everyone pause.\nOnly the host is verified. Clients may desync. Load now?"),s.Players);
+        return (s.InviteProblem.Length>0?s.InviteProblem+"\n":"")+Ui.Pick("请勿在读档时切换房间或邀请好友。确认现在读取？", "Stay in this room without inviting friends. Load now?");
     }
     void Restore(){
         if(pending!=null){ClearRequest();Tell(Ui.Pick("已取消预约，没有写入游戏。", "Scheduled restore cancelled."));return;}
@@ -582,33 +642,41 @@ class Panel : Form {
             try{s=game.Snapshot();}catch(InvalidOperationException){}
         }
         bool now=s!=null && s.CanLoad;
+        if(!now && s!=null && s.Players>1){
+            Tell(s.LoadHint,true);
+            return;
+        }
         var c=Career.Read(slot.Path);
         string msg=(slot.Title==slot.Day?"":slot.Title+"\n")+(slot.Info.Friends.Length==0?"":Ui.Pick("共玩好友 ","Played with ")+
             slot.Info.Friends.Substring(0,Math.Min(100,slot.Info.Friends.Length))+"\n")+c.Caption+"\n"+c.Detail+"\n\n"+
             (slot.Partial?Ui.Pick("这是途中记录。当班将重飞，已入账的收益可能重复。\n", "Partial save. Replaying this flight may duplicate earnings.\n"):"")+
-            Ui.Pick("只恢复经营数值，航线、乘客和道具沿用新局。\n\n", "Only career values are restored. Routes, passengers and items use the new run.\n\n")+
-            (now?Ui.Pick("请勿在读档时切换房间或邀请好友。确认现在读取？", "Stay in this room and wait before inviting friends. Load now?"):
-                (s==null?Ui.Pick("请从 Steam 启动游戏，选择单人或独自开房。", "Start the demo via Steam. Play solo or host alone."):s.LoadHint)+
-                Ui.Pick("\n进入新局第 1 天的机场后，请暂时不要选航班。\n确认后 15 分钟内，工具会在满足条件时自动恢复一次。\n\n确认预约读档？", "\nWait at the day 1 airport before choosing a flight.\nRestore once within the next 15 minutes when ready?\n"));
+            c.AirportText+"\n"+Ui.Pick("读档将重建机场。请保持游戏运行，不要打开暂停菜单。\n\n", "Loading rebuilds the airport. Keep the game unpaused.\n\n")+
+            RestorePrompt(s,now);
         if(MessageBox.Show(this,msg,now?Ui.Pick("恢复经营进度", "Restore progress"):Ui.Pick("预约读档", "Schedule restore"),MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         var request=new LoadRequest(slot.Path,c);
         if(now)ApplySave(s,request);
         else{
             pending=request;
             previous=null;
-            Tell(Ui.Pick("已预约。进入机场后等待约 3 秒，确认天数和现金后再邀请好友。", "Queued. Wait 3 seconds at the airport and check progress before inviting friends."));
+            Tell(Ui.Pick("已预约。请独自进入新局机场等待约 3 秒。多人手动读档前请先取消预约。", "Queued. Wait alone at the new airport for 3 seconds. Cancel before loading with friends."));
         }
     }
     void ApplySave(Scene s,LoadRequest request){
         Career c=request.Verify();
-        game.Restore(s,c);last=c.Data;
-        NotifyProgress(s,true);
-        Tell(Ui.Pick("已读取并核对第 ", "Verified day ")+c.Day+Ui.Pick(" 天，现金 ", " with cash ")+c.Money.ToString("N0")+Ui.Pick("。现在可以邀请好友。", ". You can invite friends now."));
+        Tell(Ui.Pick("正在重建机场并核对乘客、货物，请保持游戏运行。","Rebuilding the airport and checking passengers and cargo. Keep the game unpaused."));
+        note.Refresh();
+        Scene after=game.Restore(s,c);
+        last=after.Progress;
+        NotifyProgress(after,true);
+        string next=s.Players>1?Ui.Pick("请队友核对天数和现金。","Ask the crew to check day and cash."):
+            !s.Online?Ui.Pick("当前为单人局，无法邀请好友。","Solo session. Invites unavailable."):
+            s.InviteProblem.Length>0?s.InviteProblem:Ui.Pick("可复制好友链接，加入仍需游戏许可。","Copy the link. Game permissions still apply.");
+        string result=c.Manifest==null?Ui.Pick("已按天数重建，建议另存以固定货物。","Rebuilt by day. Save again to keep this cargo."):
+            Ui.Pick("已核对机场清单。","Manifest verified.");
+        Tell(String.Format(Ui.Pick("第 {0} 天 · 乘客 {1} 人 · 现金 {2:N0}。","Day {0} · {1} passengers · Cash {2:N0}. "),c.Day,after.Passengers,c.Money)+result+" "+next);
     }
     void Join(){
-        int capacity;
-        string uri=game.Invite(out capacity);
-        if(capacity>0 && game.Snapshot().Players>=capacity)throw new InvalidOperationException(Ui.Pick("当前房间已满，请等有空位后再邀请。", "Lobby full. Wait for a free seat."));
+        string uri=game.Invite();
         Clipboard.SetText(uri);
         Tell(Ui.Pick("已复制当前 Steam 房间链接，含房主 Steam ID。请私发给好友，用 Win+R 打开。", "Link copied with the host Steam ID. Share privately. Open with Win+R."));
     }

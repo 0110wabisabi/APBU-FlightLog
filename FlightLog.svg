@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512" role="img" aria-labelledby="name">
+  <title id="name">飞行日志 · FlightLog</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0.38" y2="1">
+      <stop stop-color="#079CF5"/>
+      <stop offset="0.55" stop-color="#0666DC"/>
+      <stop offset="1" stop-color="#123DAB"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M32 0 H96 C116 0 128 12 128 32 V96 C128 116 116 128 96 128 H32 C12 128 0 116 0 96 V32 C0 12 12 0 32 0 Z"/>
+  <path fill="#54EEE3" d="M16 81 Q43 80 64 95 Q85 80 112 81 V98 Q86 97 64 112 Q42 97 16 98 Z"/>
+  <path fill="#FFFFFF" d="M64 95 Q85 80 112 81 V98 Q86 97 64 112 Z"/>
+  <path fill="#FFFFFF" d="M18 43 L27 36 Q29 34 33 34 L64 37 L84 20 C90 15 100 13 103 16 C106 20 102 28 96 33 L76 50 L74 72 L65 80 L59 63 L45 72 L45 78 L37 75 L22 57 L27 53 L38 57 L49 49 Z"/>
+</svg>

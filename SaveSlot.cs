@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 
@@ -28,7 +28,7 @@ internal sealed class SaveSlot {
 
     // Never operate on a different save that appeared at the selected path.
     public void Verify(){
-        if(!C.Data.SequenceEqual(Career.Read(Path).Data) || Time!=File.GetLastWriteTime(Path))
+        if(!C.Same(Career.Read(Path)) || Time!=File.GetLastWriteTime(Path))
             throw new IOException(Ui.Pick("存档已变更，请刷新列表。","The save changed. Refresh the list."));
     }
     public string Duplicate(){

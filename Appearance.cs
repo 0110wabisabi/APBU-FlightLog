@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -70,26 +70,6 @@ internal sealed class Toggle : CheckBox {
         int x=w+h/2;
         Palette.Text(g,Text,Font,new Rectangle(x,0,Width-x,Height),Palette.Ink);
         if(Focused && ShowFocusCues)ControlPaint.DrawFocusRectangle(g,ClientRectangle);
-    }
-}
-
-internal sealed class FlightMark : Control {
-    protected override void OnPaint(PaintEventArgs e){
-        var g=e.Graphics;
-        g.SmoothingMode=SmoothingMode.AntiAlias;
-        g.ScaleTransform(Width/44f,Height/44f);
-        Palette.Round(g,new RectangleF(0,0,43,43),13,Palette.Blue);
-        using(var plane=new GraphicsPath()){
-            plane.AddPolygon(new PointF[]{new PointF(20,8),new PointF(19,17),new PointF(7,25),
-                new PointF(7,28),new PointF(19,24),new PointF(20,31),new PointF(16,34),
-                new PointF(16,36),new PointF(22,34),new PointF(28,36),new PointF(28,34),
-                new PointF(24,31),new PointF(25,24),new PointF(37,28),new PointF(37,25),
-                new PointF(25,17),new PointF(24,8),new PointF(22,6)});
-            g.TranslateTransform(22,22);
-            g.RotateTransform(38);
-            g.TranslateTransform(-22,-22);
-            g.FillPath(Brushes.White,plane);
-        }
     }
 }
 }
