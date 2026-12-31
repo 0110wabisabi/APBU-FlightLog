@@ -12,6 +12,16 @@ class Tests {
     Buffer.BlockCopy(data,0,b,0,b.Length);
     return new Career(b);
  }
+ static void TestBuilds(){
+    var old=DemoBuild.FromHash("02EFD8BA20A441A63B78250D552BBC270397A8C71C5A9C895247319E8D5F0406");
+    var current=DemoBuild.FromHash("36F6CCD0096D16670A583C209E329642FBBAC1774858D26D51EEB43B1FAD5C0E");
+    Test(old.Id=="27472029" && old.Engine==0x9b81b08,"retain original demo layout");
+    Test(current.Id=="27809580" && current.Engine==0x9b9cb08 && current.GameState==0x8608928 &&
+        current.GameMode==0x8604178,"select updated demo layout");
+    bool rejected=false;
+    try{DemoBuild.FromHash(new string('0',64));}catch(InvalidOperationException){rejected=true;}
+    Test(rejected,"unknown executable is rejected");
+ }
  static void TestCrew(){
     var memory=new byte[8192];
     Func<long,int,byte[]> read=(offset,count)=>memory.Skip((int)offset).Take(count).ToArray();
@@ -101,6 +111,7 @@ class Tests {
     Buffer.BlockCopy(new[]{1400,1,6250,11287,1,1,6},0,data,0,data.Length);
     var target=new Career(data,airport);
     string path=target.Save(dir,true);
+    Test(System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(path),0,12)=="TJC227472029","retain manifest file tag");
     Test(new FileInfo(path).Length==96 && Career.Read(path).Same(target),"airport round trip");
     Test(Career.Read(new SaveSlot(path).Duplicate()).Same(target),"duplicate preserves airport");
     var old=new Career(data);
@@ -243,7 +254,9 @@ class Tests {
         Test(loaded.SaveKey==prefs.SaveKey && loaded.InviteKey==Keys.F8 && loaded.Language=="en" && !loaded.Floating,"shortcut and language persistence");
         var c=Sample();
         var path=c.Save(dir,false);var saved=Career.Read(path);
+        Test(System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(path),0,12)=="TJC127472029","retain legacy file tag");
         Test(saved.Data.SequenceEqual(c.Data),"roundtrip");
+        TestBuilds();
         TestCrew();
         TestSaveSlots(dir);
         var originalFile=File.ReadAllBytes(path);
@@ -269,6 +282,9 @@ class Tests {
         var s=new Scene{Players=1,Plane=123,Progress=f,Selected=-1,Offers=3};
         Test(s.CanLoad,"fresh desk");
         var pending=new LoadRequest(path,saved);
+        var verifying=new Scene{Players=1,Plane=123,Progress=f,Selected=-1,Offers=3,AwaitingAirport=true};
+        Test(!verifying.CanLoad && verifying.CanSave && !pending.Ready(verifying,verifying),"wait for verified airport before restore");
+        Test(!pending.Ready(s,verifying) && pending.Ready(s,s),"require two verified snapshots for queued load");
         TestLobby(f,pending);
         TestAirport(dir,f);
         TestLateStart(dir);
