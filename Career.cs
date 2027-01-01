@@ -9,7 +9,7 @@ using System.Globalization;
 using Microsoft.Win32.SafeHandles;
 
 namespace FlightLog {
-// Build 27472029 generates offers, passengers and cargo in one airport pass.
+// Both supported builds generate offers, passengers and cargo in one airport pass.
 // Store generation inputs and observable results, never actor addresses.
 internal sealed class Airport {
     public const int Size=24;
@@ -67,8 +67,32 @@ internal sealed class Airport {
         return null;
     }
 }
+// Only verified images may select a layout. A Steam manifest or save header
+// is never sufficient to enable live access.
+internal sealed class GameBuild {
+    internal const string Current="27809580", Legacy="27472029";
+    internal readonly string Id;
+    internal readonly int Engine,State,Mode,Hud,Online,Subsystem,Sessions,SessionInfo,SteamId;
+    GameBuild(string id,int engine,int state,int mode,int hud,int online,int subsystem,int sessions,int info,int steamId){
+        Id=id;Engine=engine;State=state;Mode=mode;Hud=hud;
+        Online=online;Subsystem=subsystem;Sessions=sessions;SessionInfo=info;SteamId=steamId;
+    }
+    internal static GameBuild Identify(string sha256){
+        switch(sha256){
+            case "36F6CCD0096D16670A583C209E329642FBBAC1774858D26D51EEB43B1FAD5C0E":
+                return new GameBuild(Current,0x9b9cb08,0x8608928,0x8604178,0x862a980,
+                    0x9cd4208,0x85b22b0,0x85b33c0,0x85b2758,0x85b26e8);
+            case "02EFD8BA20A441A63B78250D552BBC270397A8C71C5A9C895247319E8D5F0406":
+                return new GameBuild(Legacy,0x9b81b08,0x85f2c68,0x85ee6d8,0x8612820,
+                    0x9cb9208,0x859c8f0,0x859da00,0x859cd98,0x859cd28);
+            default:
+                throw new InvalidOperationException(Ui.Pick("游戏版本未适配，已停用读写。支持 Build ",
+                    "Unsupported game. Access disabled. Builds ")+Current+" / "+Legacy);
+        }
+    }
+}
 internal class Career {
-    public const string Build = "27472029";
+    public readonly string Build;
     public const int Size = 28;
     public readonly byte[] Data;
     public readonly Airport Manifest;
@@ -95,7 +119,10 @@ internal class Career {
                    Quota>=1 && Quota<1000000000 && Math.Abs((long)Money)<1000000000 && Math.Abs((long)Earned)<1000000000;
         }
     }
-    public Career(byte[] bytes,Airport manifest=null) {
+    public Career(byte[] bytes,Airport manifest=null,string build=GameBuild.Current) {
+        if(build!=GameBuild.Current && build!=GameBuild.Legacy)
+            throw new InvalidDataException(Ui.Pick("不支持该存档版本","Unsupported save version"));
+        Build=build;
         if (bytes.Length!=Size) throw new InvalidDataException(Ui.Pick("进度长度错误", "Invalid save length"));
         Data=(byte[])bytes.Clone();
         Data[6]=Data[7]=0; // compiler padding is never taken from a save
@@ -119,7 +146,8 @@ internal class Career {
         if(length!=72 && length!=72+Airport.Size) throw new InvalidDataException(Ui.Pick("文件大小不符", "Unexpected file size"));
         byte[] file=File.ReadAllBytes(path);
         if(file.Length!=length)throw new InvalidDataException();
-        var c=new Career(file.Skip(12).Take(Size).ToArray(),length==72?null:Airport.Decode(file,40));
+        var c=new Career(file.Skip(12).Take(Size).ToArray(),length==72?null:Airport.Decode(file,40),
+            System.Text.Encoding.ASCII.GetString(file,4,8));
         if(!c.Valid || !file.SequenceEqual(c.Encode())) throw new InvalidDataException(Ui.Pick("文件损坏或版本不匹配", "Damaged or incompatible save"));
         return c;
     }
@@ -148,7 +176,7 @@ internal sealed class Lobby {
     public readonly int Capacity,Open;
     public readonly bool JoinAllowed,InviteOnly;
     public int Members {get{return Capacity-Open;}}
-    // Build 27472029. Read from the beginning of FNamedOnlineSession.
+    // Read from the beginning of FNamedOnlineSession.
     // The Steam callback sets NumOpenPublicConnections to lobby limit minus
     // members (including the host). This demo creates public slots only.
     public Lobby(string link,byte[] room){
@@ -268,7 +296,8 @@ internal sealed class GameNotRunningException : InvalidOperationException {
 }
 internal sealed class Game : IDisposable {
     // Only the local Steam demo build, never Steam.exe or a network peer.
-    const string Hash="02EFD8BA20A441A63B78250D552BBC270397A8C71C5A9C895247319E8D5F0406";
+    readonly GameBuild layout;
+    public string Build {get{return layout.Id;}}
     const string Name="TrashJet-Win64-Shipping";
     internal const string ImageRelative=@"TrashJet\Binaries\Win64\"+Name+".exe";
     public readonly string InstallDirectory;
@@ -307,8 +336,7 @@ internal sealed class Game : IDisposable {
             InstallDirectory=new FileInfo(module.FileName).Directory.Parent.Parent.Parent.FullName;
             using(var f=File.OpenRead(module.FileName))
             using(var sha=SHA256.Create())
-                if(BitConverter.ToString(sha.ComputeHash(f)).Replace("-","")!=Hash)
-                    throw new InvalidOperationException(Ui.Pick("游戏版本有变化，已停用读写。仅支持 Build ", "Incompatible game version. Supported build ")+Career.Build);
+                layout=GameBuild.Identify(BitConverter.ToString(sha.ComputeHash(f)).Replace("-",""));
             image=module.BaseAddress.ToInt64();
             reader=OpenProcess(ReadAccess,false,Pid);
             if(reader.IsInvalid || Ended) throw new InvalidOperationException(Ui.Pick("已找到游戏，无法读取进程，请检查运行权限", "Game found. Check process permissions."));
@@ -326,7 +354,7 @@ internal sealed class Game : IDisposable {
     }
     long Ptr(long a){return BitConverter.ToInt64(Bytes(a,8),0);}
     int Num(long a){return BitConverter.ToInt32(Bytes(a,4),0);}
-    long World(){return Ptr(Ptr(Ptr(image+0x9b81b08)+0xd78)+0x78);}
+    long World(){return Ptr(Ptr(Ptr(image+layout.Engine)+0xd78)+0x78);}
     internal static bool ValidRoster(long host,byte[] roster){
         if(host==0 || roster.Length%8!=0)return false;
         var seen=new System.Collections.Generic.HashSet<long>();
@@ -386,7 +414,7 @@ internal sealed class Game : IDisposable {
         long local=Ptr(Ptr(instance+0x38));
         long controller=Ptr(local+0x30);
         long hud=Ptr(controller+0x358);
-        if(Ptr(hud)!=image+0x8612820 || Ptr(hud+0x2a8)!=controller)return false;
+        if(Ptr(hud)!=image+layout.Hud || Ptr(hud+0x2a8)!=controller)return false;
         return Bytes(hud+0x5e0,1)[0]==(open?1:0) && (Ptr(hud+0x610)!=0)==open &&
             Bytes(hud+0x6bc,1)[0]==0 && Bytes(hud+0x688,1)[0]==0;
     }
@@ -414,8 +442,8 @@ internal sealed class Game : IDisposable {
     }
     public Scene Snapshot(){
         long world=World(), mode=Ptr(world+0x1a8), state=Ptr(world+0x1b0);
-        if(state==0 || Ptr(state)!=image+0x85f2c68) throw new InvalidOperationException(Ui.Pick("等待进入单人或房主房间", "Waiting for a solo or hosted session"));
-        if(mode==0 || Ptr(mode)!=image+0x85ee6d8 || Ptr(mode+0x308)!=state || Ptr(state+0x2b0)!=mode || Bytes(state+0x168,1)[0]!=3)
+        if(state==0 || Ptr(state)!=image+layout.State) throw new InvalidOperationException(Ui.Pick("等待进入单人或房主房间", "Waiting for a solo or hosted session"));
+        if(mode==0 || Ptr(mode)!=image+layout.Mode || Ptr(mode+0x308)!=state || Ptr(state+0x2b0)!=mode || Bytes(state+0x168,1)[0]!=3)
             throw new InvalidOperationException(Ui.Pick("联机请由房主运行工具保存或读档","Only the host can save or load online"));
         byte[] b=Bytes(state+0x300,0x108);
         int phase=b[0x11],players=Num(state+0x2c8);
@@ -423,7 +451,7 @@ internal sealed class Game : IDisposable {
             throw new InvalidOperationException(Ui.Pick("游戏场景切换中", "Changing scenes"));
         var scene=new Scene{State=state,World=world,Mode=mode,Plane=BitConverter.ToInt64(b,0x100),
             Transition=Bytes(mode+0x340,1)[0]!=0 || BitConverter.ToInt32(b,12)!=0,Passengers=Num(mode+0x3b8),
-            Progress=new Career(b.Skip(0x18).Take(Career.Size).ToArray()),Players=players,
+            Progress=new Career(b.Skip(0x18).Take(Career.Size).ToArray(),null,Build),Players=players,
             Staging=b[4]!=0,Phase=phase,Fired=b[0xc9]!=0,Gate=b[0xe4]!=0 || b[0xe5]!=0,
             Offers=BitConverter.ToInt32(b,0x48),Selected=BitConverter.ToInt32(b,0x50),Online=Ptr(world+0x38)!=0};
         if(scene.CanSave){
@@ -431,7 +459,7 @@ internal sealed class Game : IDisposable {
             if(scene.AtDesk){
                 lastAirport=airport;airportState=state;airportDay=scene.Progress.Day;
             }
-            if(airport!=null)scene.Progress=new Career(scene.Progress.Data,airport);
+            if(airport!=null)scene.Progress=new Career(scene.Progress.Data,airport,Build);
         }
         if(scene.Online){
             // A missing lobby must not disable manual progress saves.
@@ -500,15 +528,15 @@ internal sealed class Game : IDisposable {
             throw new InvalidDataException(Ui.Pick("未识别有效的房间号或房主", "Invalid lobby or host ID"));
         return "steam://joinlobby/5734740/"+lobby+"/"+owner;
     }
-    long SteamID(long id){Check(Ptr(id),image+0x859cd28);return Ptr(id+0x10);}
+    long SteamID(long id){Check(Ptr(id),image+layout.SteamId);return Ptr(id+0x10);}
     Lobby ReadLobby(){
-        long oss=Ptr(image+0x9cb9208);
-        Check(Ptr(oss),image+0x859c8f0);
+        long oss=Ptr(image+layout.Online);
+        Check(Ptr(oss),image+layout.Subsystem);
         long sessions=Ptr(oss+0xf8);
-        Check(Ptr(sessions),image+0x859da00);
+        Check(Ptr(sessions),image+layout.Sessions);
         Check(Num(sessions+0x2b8),1);
         long room=Ptr(sessions+0x2b0), info=Ptr(room+0x100);
-        Check(Ptr(info),image+0x859cd98);
+        Check(Ptr(info),image+layout.SessionInfo);
         Check(Num(info+8),1);
         long owner=SteamID(Ptr(room+8)),lobby=SteamID(Ptr(info+0x30));
         Check(SteamID(Ptr(room+0x128)),owner);

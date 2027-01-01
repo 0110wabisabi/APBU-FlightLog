@@ -11,7 +11,9 @@ namespace FlightLog {
 internal static class SteamInstall {
     public const string AppId="5734740";
     const string Uninstall=@"\Microsoft\Windows\CurrentVersion\Uninstall\Steam App "+AppId;
-    static readonly Regex Pair=new Regex(@"""(path|appid|installdir|[0-9]+)""\s*""([^""\r\n]*)""",
+    // Consume complete key/value pairs. Otherwise a numeric value (e.g. StateFlags)
+    // can consume the next key as if it were a legacy Steam library entry.
+    static readonly Regex Pair=new Regex(@"""([^""\r\n]+)""\s*""([^""\r\n]*)""",
         RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
 
     static string ReadValue(RegistryKey hive,string key,string name){
@@ -40,14 +42,31 @@ internal static class SteamInstall {
         }catch(IOException){}catch(UnauthorizedAccessException){}catch(SecurityException){}
         return "";
     }
+    // Display only. Missing, stale or malformed records must not select a layout.
+    internal static string InstalledBuild(string directory){
+        if(directory==null)return null;
+        var common=Directory.GetParent(directory);
+        if(common==null || common.Parent==null)return null;
+        string build;
+        string found=FromManifest(common.Parent.FullName,out build);
+        return String.Equals(directory,found,StringComparison.OrdinalIgnoreCase)?build:null;
+    }
     static string FromLibrary(string root){
-        string apps=Path.Combine(root,"steamapps");
+        string ignored;
+        return FromManifest(Path.Combine(root,"steamapps"),out ignored);
+    }
+    static string FromManifest(string apps,out string build){
+        build=null;
         string data=ReadFile(Path.Combine(apps,"appmanifest_"+AppId+".acf"));
         string id=null,folder=null;
         foreach(Match pair in Pair.Matches(data)){
             switch(pair.Groups[1].Value.ToLowerInvariant()){
                 case "appid":id=pair.Groups[2].Value;break;
                 case "installdir":folder=pair.Groups[2].Value;break;
+                case "buildid":
+                    string value=pair.Groups[2].Value;
+                    build=Regex.IsMatch(value,"^[0-9]{1,12}$")?value:null;
+                    break;
             }
         }
         if(id!=AppId || String.IsNullOrWhiteSpace(folder) || folder=="." || folder==".." ||
@@ -73,6 +92,8 @@ internal static class SteamInstall {
                 string data=ReadFile(Path.Combine(client,sub,"libraryfolders.vdf"));
                 // Current library records have a path key. Older ones use an index.
                 foreach(Match pair in Pair.Matches(data)){
+                    string key=pair.Groups[1].Value;
+                    if(!key.Equals("path",StringComparison.OrdinalIgnoreCase) && !Regex.IsMatch(key,"^[0-9]+$"))continue;
                     string library=LocalPath(pair.Groups[2].Value.Replace(@"\\",@"\"));
                     if(library==null || !checkedLibraries.Add(library))continue;
                     string found=FromLibrary(library);

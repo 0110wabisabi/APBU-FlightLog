@@ -1,6 +1,6 @@
 ﻿# Build a full, self-contained release from an explicit source list.
 $ErrorActionPreference = 'Stop'
-$version = '1.2.5'
+$version = '1.2.6'
 $name = "FlightLog-v$version-win-x64-full"
 $dist = Join-Path $PSScriptRoot 'dist'
 $stage = Join-Path $dist ([Guid]::NewGuid().ToString('N'))

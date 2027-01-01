@@ -1,16 +1,63 @@
 using System;
 using System.Linq;
+using System.Drawing;
 using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 namespace FlightLog {
 class Tests {
  static void Test(bool ok,string message){if(!ok) throw new Exception(message); Console.WriteLine("PASS "+message);}
+ static void TestLogo(){
+    using(var logo=Palette.Logo()){
+        Test(logo.Width==128 && logo.Height==128,"embedded logo decoded at full resolution");
+        foreach(int size in new[]{36,48,60,72,96}){
+            using(var canvas=new Bitmap(size+24,size+8)){
+                using(var g=Graphics.FromImage(canvas))Palette.DrawLogo(g,logo,new Rectangle(4,4,size+16,size));
+                int x=canvas.Width/2,y=canvas.Height/2;
+                Test(canvas.GetPixel(11,y).A<32 && canvas.GetPixel(x,3).A<32 &&
+                    canvas.GetPixel(13,y).A>220 && canvas.GetPixel(x,5).A>220 &&
+                    canvas.GetPixel(canvas.Width-14,y).A>220 && canvas.GetPixel(x,canvas.Height-6).A>220 &&
+                    canvas.GetPixel(canvas.Width-12,y).A<32 && canvas.GetPixel(x,canvas.Height-4).A<32,
+                    "square logo centred without clipping at "+size+"px");
+            }
+        }
+    }
+ }
  static Career Sample(){
     var b=new byte[Career.Size];
     int[] data={420,1,1500,650,2,0,2};
     Buffer.BlockCopy(data,0,b,0,b.Length);
     return new Career(b);
+ }
+ static void TestBuilds(string dir){
+    var current=GameBuild.Identify("36F6CCD0096D16670A583C209E329642FBBAC1774858D26D51EEB43B1FAD5C0E");
+    var legacy=GameBuild.Identify("02EFD8BA20A441A63B78250D552BBC270397A8C71C5A9C895247319E8D5F0406");
+    Test(current.Id=="27809580" && legacy.Id=="27472029" && current.Engine!=legacy.Engine &&
+        current.State!=legacy.State && current.Mode!=legacy.Mode && current.Hud!=legacy.Hud &&
+        current.Online!=legacy.Online && current.Sessions!=legacy.Sessions,"distinct verified game builds");
+    bool blocked=false;
+    try{GameBuild.Identify(new string('0',64));}catch(InvalidOperationException){blocked=true;}
+    Test(blocked,"unknown executable cannot select a layout");
+    var airport=new Airport(19,1,5,new[]{2,3,4},new[]{0,1});
+    foreach(var manifest in new[]{null,airport}){
+        foreach(string build in new[]{legacy.Id,current.Id}){
+            var c=new Career(Sample().Data,manifest,build);
+            string path=c.Save(dir,false);
+            var bytes=File.ReadAllBytes(path);
+            var copy=Career.Read(new SaveSlot(path).Duplicate());
+            Test(bytes.Length==(manifest==null?72:96) && copy.Build==build &&
+                System.Text.Encoding.ASCII.GetString(bytes,4,8)==build &&
+                copy.Same(new Career(c.Data,manifest,current.Id)),build+" original and duplicate "+bytes.Length+" bytes");
+            // Re-sign a syntactically valid file to exercise the build whitelist itself.
+            System.Text.Encoding.ASCII.GetBytes("99999999").CopyTo(bytes,4);
+            using(var sha=System.Security.Cryptography.SHA256.Create())
+                sha.ComputeHash(bytes,0,bytes.Length-32).CopyTo(bytes,bytes.Length-32);
+            File.WriteAllBytes(path,bytes);
+            blocked=false;
+            try{Career.Read(path);}catch(InvalidDataException){blocked=true;}
+            Test(blocked,"reject unknown save version with a valid checksum");
+        }
+    }
  }
  static void TestCrew(){
     var memory=new byte[8192];
@@ -155,6 +202,16 @@ class Tests {
     string record="\"AppState\"\n{\n\t\"appid\" \"5734740\"\n\t\"installdir\" \"Demo\"\n}";
     File.WriteAllText(manifest,record);
     Test(SteamInstall.Locate(installs,clients)==demo,"secondary Steam library, escaped slashes, spaces, Unicode, stale registration");
+    Test(SteamInstall.InstalledBuild(demo)==null,"missing build stays unknown");
+    var realRecord=record.Replace("\"installdir\"","\"StateFlags\" \"4\"\n\"installdir\"").Replace("}",
+        "\"SizeOnDisk\" \"1026994213\"\n\"buildid\" \"27809580\"\n\"TargetBuildID\" \"99999999\"\n}");
+    File.WriteAllText(manifest,realRecord);
+    Test(SteamInstall.Locate(installs,clients)==demo && SteamInstall.InstalledBuild(demo)=="27809580",
+        "numeric Steam fields cannot hide the install folder or the active build");
+    File.WriteAllText(manifest,realRecord.Replace("27809580","not-a-version"));
+    Test(SteamInstall.InstalledBuild(demo)==null,"ignore malformed build number");
+    File.WriteAllText(manifest,realRecord.Replace("Demo","Other"));
+    Test(SteamInstall.InstalledBuild(demo)==null,"ignore mismatched install folder");
     File.WriteAllText(manifest,record.Replace("5734740","123"));
     Test(SteamInstall.Locate(installs,clients)==null,"ignore wrong Steam app");
     File.WriteAllText(manifest,record.Replace("Demo",@"..\common\Demo"));
@@ -244,6 +301,8 @@ class Tests {
         var c=Sample();
         var path=c.Save(dir,false);var saved=Career.Read(path);
         Test(saved.Data.SequenceEqual(c.Data),"roundtrip");
+        TestBuilds(dir);
+        TestLogo();
         TestCrew();
         TestSaveSlots(dir);
         var originalFile=File.ReadAllBytes(path);

@@ -7,9 +7,9 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
 
-[assembly: System.Reflection.AssemblyVersion("1.2.5.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.5.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.2.5")]
+[assembly: System.Reflection.AssemblyVersion("1.2.6.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.6.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.2.6")]
 
 namespace FlightLog {
 class Panel : Form {
@@ -22,13 +22,13 @@ class Panel : Form {
     readonly ListBox list=new ListBox();
     readonly CheckBox auto=new Toggle();
     readonly CheckBox chat=new Toggle(), pin=new Toggle();
-    readonly ComboBox language=new ComboBox();
+    readonly SoftButton language;
     readonly TextBox saveKey=new TextBox(), linkKey=new TextBox();
     ChatNotice notice;
     bool syncing;
     DateTime lastAnnouncement;
     Label status,score,note,detail;
-    Button record,recover,join;
+    SoftButton record,recover,join;
     Game game;
     Scene previous;
     LoadRequest pending;
@@ -36,7 +36,8 @@ class Panel : Form {
     Action updateLabels;
     Button launch;
     readonly ToolTip paths=new ToolTip();
-    Task<string> installSearch;
+    Task<Tuple<string,string>> installSearch;
+    string installedBuild;
     string installDir;
     bool waitingForGame;
     DateTime nextSearch;
@@ -46,35 +47,37 @@ class Panel : Form {
     Career last;
     DateTime retry;
     DateTime bindingsChanged;
-    static Color navy=Palette.Ink,teal=Palette.Blue,muted=Palette.Gray;
+    static readonly Color navy=Palette.Ink,muted=Palette.Gray;
     [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out int pid);
     [DllImport("user32.dll")]static extern bool SetProcessDPIAware();
 
     T Place<T>(T ctrl,int x,int y,int w,int h) where T:Control{
-        ctrl.SetBounds(x,y,w,h); Controls.Add(ctrl);return ctrl;
+        ctrl.SetBounds(Px(x),Px(y),Px(w),Px(h)); Controls.Add(ctrl);return ctrl;
     }
     Label Caption(string text,int x,int y,int w,int h,float size,Color color,bool bold=false,bool paper=true){
-        var label=new Label{Text=text,ForeColor=color,BackColor=paper?Color.White:BackColor,
+        var label=new Label{Text=text,ForeColor=color,BackColor=paper?Palette.Paper:BackColor,
             TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true,UseMnemonic=false,
-            Font=new Font("Microsoft YaHei UI",size,bold?FontStyle.Bold:FontStyle.Regular)};
+            Font=Typeface(size,bold)};
         return Place(label,x,y,w,h);
     }
-    Button Btn(int x,int y,int w,int h,bool primary,Action handler,bool paper=true){
-        var button=Place(new SoftButton{Primary=primary,BackColor=paper?Color.White:BackColor},x,y,w,h);
+    SoftButton Btn(int x,int y,int w,int h,bool primary,Action handler,Glyph symbol,bool paper=true){
+        var button=Place(new SoftButton{Primary=primary,Symbol=symbol,BackColor=paper?Palette.Paper:BackColor,Font=Typeface(h<36?8.75f:9.5f,true)},x,y,w,h);
         button.Click+=delegate{Run(handler);};
         return button;
     }
     void Field(TextBox box,int x,int y,int w,int h){
         box.BorderStyle=BorderStyle.None;
-        box.BackColor=Palette.Mist;
+        box.BackColor=Palette.Field;
+        box.Enter+=delegate{Invalidate();};
+        box.Leave+=delegate{Invalidate();};
         box.ForeColor=navy;
         Place(box,x,y,w,h);
     }
     static readonly string Trash=Path.Combine(Saves,"Trash");
     readonly System.Collections.Generic.List<SaveSlot> slots=new System.Collections.Generic.List<SaveSlot>();
     readonly TextBox search=new TextBox(),saveTitle=new TextBox();
-    Button duplicate,remove,trashButton;
+    SoftButton duplicate,remove,trashButton;
     Label local;
     bool inTrash,changingSearch;
     SaveSlot Current {get{return list.SelectedItem as SaveSlot;}}
@@ -92,31 +95,73 @@ class Panel : Form {
     }
     readonly TextBox friends=new TextBox(),memo=new TextBox();
     readonly Timer writeTimer=new Timer{Interval=550};
-    readonly Font rowFont=new Font("Microsoft YaHei UI",10,FontStyle.Bold);
-    readonly Font smallFont=new Font("Microsoft YaHei UI",9);
-    Label dayLabel,selectedTime,figures,editStatus,slotHint,crewHint;
+    readonly Bitmap logo;
+    readonly Font rowFont,smallFont;
+    Label dayLabel,selectedTime,figures,editStatus,slotHint,crewHint,crewTitle,memoTitle;
+    Label emptyTitle,emptyHint,emptyList,buildLabel;
+    bool empty;
     SaveSlot editing;
     bool loading,dirty,refreshing;
-    float scale=1;
+    const int LayoutWidth=948,LayoutHeight=676,Perforation=318,RowHeight=59;
+    readonly float scale;
     int Px(int value){return (int)Math.Round(scale*value);}
+    Font Typeface(float size,bool bold=false){
+        return new Font("Microsoft YaHei UI",size*scale*96f/72f,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel);
+    }
+    void DrawField(Graphics g,TextBox box,int x,int y,int w,int h,bool dark=false){
+        Palette.Round(g,new Rectangle(x,y,w,h),6,box.BackColor,
+            box.Focused?Palette.Orange:dark?Palette.Edge:Palette.Line,box.Focused?1.8f:1);
+    }
     protected override void OnPaint(PaintEventArgs e){
         base.OnPaint(e);
         var g=e.Graphics;
         g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         g.TranslateTransform(AutoScrollPosition.X,AutoScrollPosition.Y);
+        if(logo!=null)Palette.DrawLogo(g,logo,new Rectangle(Px(22),Px(14),Px(48),Px(48)));
         g.ScaleTransform(scale,scale);
-        Palette.Round(g,new Rectangle(22,76,868,117),18,Color.White);
-        Palette.Round(g,new Rectangle(22,209,342,354),18,Color.White);
-        Palette.Round(g,new Rectangle(380,209,510,354),18,Color.White);
-        Palette.Round(g,new Rectangle(22,579,868,54),16,Color.White);
-        foreach(var rect in new[]{new Rectangle(39,263,208,34),new Rectangle(519,222,349,34),
-            new Rectangle(402,349,466,34),new Rectangle(402,418,466,72),
-            new Rectangle(144,590,220,32),new Rectangle(626,590,242,32)})
-            Palette.Round(g,rect,9,Palette.Mist);
-        using(var pen=new Pen(Color.FromArgb(232,234,239))){
-            g.DrawLine(pen,44,143,866,143);
-            g.DrawLine(pen,401,313,868,313);
+        Palette.Round(g,new Rectangle(210,16,86,22),5,Palette.Orange);
+        Palette.Route(g,359,42,123,Palette.Edge,Palette.Pale);
+        Palette.Round(g,new Rectangle(20,76,908,122),10,Palette.Panel,Palette.Edge);
+        using(var dot=new SolidBrush(previous==null?Color.FromArgb(255,188,104):Palette.Mint))
+            g.FillEllipse(dot,40,score!=null && score.Text.Length>0?88:96,10,10);
+        using(var rule=new Pen(Palette.Edge)){
+            g.DrawLine(rule,40,150,908,150);
+            g.DrawLine(rule,288,162,288,185);
+            g.DrawLine(rule,550,162,550,185);
         }
+        foreach(var card in new[]{new Rectangle(20,210,352,364),new Rectangle(386,210,542,364)}){
+            var shadow=card;shadow.Offset(0,3);
+            Palette.Round(g,shadow,10,Color.FromArgb(6,14,34));
+            Palette.Round(g,card,10,Palette.Paper);
+        }
+        DrawField(g,search,36,270,222,34);
+        Palette.Symbol(g,Glyph.Search,53,287,15,muted);
+        if(empty){
+            Palette.Route(g,571,337,172,Color.FromArgb(149,161,184),Palette.Blue);
+        }else{
+            Palette.Symbol(g,Glyph.Plane,416,242,22,Palette.Blue);
+            DrawField(g,saveTitle,542,225,366,34);
+            var current=Current;
+            if(current!=null){
+                var c=current.C;
+                double fraction=Math.Min(1,Math.Max(0,(double)c.Earned/c.Quota));
+                Palette.Round(g,new Rectangle(406,290,502,4),2,Color.FromArgb(227,216,195));
+                if(fraction>0)Palette.Round(g,new RectangleF(406,290,Math.Max(4,(float)fraction*502),4),2,Palette.Teal);
+            }
+            DrawField(g,friends,406,356,502,32);
+            DrawField(g,memo,406,419,502,67);
+        }
+        using(var p=new Pen(Palette.Line,1.2f){DashPattern=new[]{4f,3f}}){
+            g.DrawLine(p,36,Perforation,356,Perforation);
+            if(!empty)g.DrawLine(p,398,Perforation,916,Perforation);
+        }
+        using(var hole=new SolidBrush(BackColor)){
+            g.FillEllipse(hole,14,Perforation-6,12,12);g.FillEllipse(hole,366,Perforation-6,12,12);
+            if(!empty){g.FillEllipse(hole,380,Perforation-6,12,12);g.FillEllipse(hole,922,Perforation-6,12,12);}
+        }
+        Palette.Round(g,new Rectangle(20,589,908,51),8,Palette.Panel,Palette.Edge);
+        DrawField(g,saveKey,174,598,274,33,true);
+        DrawField(g,linkKey,631,598,277,33,true);
     }
     void DrawSave(object sender,DrawItemEventArgs e){
         if(e.Index<0 || e.Index>=list.Items.Count)return;
@@ -125,134 +170,171 @@ class Panel : Form {
         g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         bool selected=(e.State&DrawItemState.Selected)!=0;
         var r=e.Bounds;
-        g.FillRectangle(Brushes.White,r);
+        using(var b=new SolidBrush(Palette.Paper))g.FillRectangle(b,r);
         r.Inflate(-Px(2),-Px(2));
-        if(selected)Palette.Round(g,r,Px(11),Palette.Selection);
-        int x=r.X+Px(12),y=r.Top+Px(6),w=r.Width-Px(24);
-        Palette.Text(g,s.Title,rowFont,new Rectangle(x,y,w-Px(116),Px(22)),selected?teal:navy);
-        Palette.Text(g,s.Time.ToString("MM/dd  HH:mm:ss"),smallFont,new Rectangle(x+w-Px(112),y,Px(112),Px(22)),muted);
+        if(selected){
+            Palette.Round(g,r,Px(7),Palette.Blue);
+            Palette.Round(g,new Rectangle(r.Left+Px(5),r.Top+Px(10),Px(4),r.Height-Px(20)),Px(2),Palette.Orange);
+        }else if(e.Index>0 && e.Index-1!=list.SelectedIndex){
+            using(var rule=new Pen(Palette.Line))g.DrawLine(rule,r.Left+Px(14),r.Top,r.Right-Px(10),r.Top);
+        }
+        int x=r.X+Px(15),y=r.Top+Px(6),w=r.Width-Px(25);
+        Palette.Text(g,s.Title,rowFont,new Rectangle(x,y,w-Px(114),Px(22)),selected?Color.White:navy);
+        Palette.Text(g,s.Time.ToString("MM/dd  HH:mm:ss"),smallFont,new Rectangle(x+w-Px(112),y,Px(112),Px(22)),
+            selected?Palette.Pale:muted,TextFormatFlags.Right);
         string summary=s.Info.Memo.Trim().Replace("\r","").Replace("\n"," ");
         if(summary.Length==0)summary=s.Info.Friends;
-        if(summary.Length==0)summary=Ui.Pick("现金 ","Cash ")+s.C.Money.ToString("N0");
-        Palette.Text(g,(s.Title==s.Day?"":s.Day+"  ·  ")+s.Kind+"  ·  "+summary,smallFont,new Rectangle(x,y+Px(23),w,Px(21)),muted);
+        if(summary.Length==0)summary=Ui.Pick("现金 ","Cash ")+"$"+s.C.Money.ToString("N0");
+        var kind=new Rectangle(x,y+Px(25),Px(51),Px(19));
+        Palette.Round(g,kind,Px(4),selected?Palette.Orange:Color.FromArgb(234,224,202));
+        Palette.Text(g,s.Kind,smallFont,kind,navy,TextFormatFlags.HorizontalCenter);
+        Palette.Text(g,(s.Title==s.Day?"":s.Day+"  ·  ")+summary,smallFont,
+            new Rectangle(x+Px(60),y+Px(24),w-Px(60),Px(21)),selected?Color.White:muted);
+    }
+    void ShowEditor(bool show){
+        empty=!show;
+        foreach(Control c in new Control[]{dayLabel,saveTitle,figures,detail,selectedTime,crewTitle,crewHint,
+            friends,memoTitle,editStatus,memo,slotHint,remove})c.Visible=show;
+        emptyTitle.Visible=emptyHint.Visible=emptyList.Visible=!show;
+        list.Visible=show;
+        duplicate.Visible=show && !inTrash;
+        Invalidate();
     }
     Panel(){
         preferences=new Preferences(Dir);
         Ui.English=preferences.Language=="en";
         SuspendLayout();
         DoubleBuffered=true;
-        Font=new Font("Microsoft YaHei UI",9.5f);
-        AutoScaleMode=AutoScaleMode.Dpi;
-        AutoScaleDimensions=new SizeF(96,96);
+        AutoScaleMode=AutoScaleMode.None;
+        using(var graphics=Graphics.FromHwnd(IntPtr.Zero))scale=graphics.DpiX/96f;
+        Font=Typeface(9.5f);
+        rowFont=Typeface(10,true);
+        smallFont=Typeface(8.75f);
         FormBorderStyle=FormBorderStyle.FixedSingle; MaximizeBox=false;
-        ClientSize=new Size(912,676); BackColor=Color.FromArgb(245,246,249);
+        ClientSize=new Size(Px(LayoutWidth),Px(LayoutHeight)); BackColor=Palette.Night;
         StartPosition=FormStartPosition.CenterScreen;
         Icon=new Icon(typeof(Panel),"FlightLog.ico");
-        var mark=Place(new PictureBox{SizeMode=PictureBoxSizeMode.Zoom},24,16,43,43);
-        using(var logo=new Icon(Icon,48,48))mark.Image=logo.ToBitmap();
         var windowIcon=Icon;
-        var markImage=mark.Image;
-        Disposed+=delegate{markImage.Dispose();windowIcon.Dispose();};
-        var title=Caption("",78,9,340,33,15,navy,true,false);
-        status=Caption("",79,41,400,22,9,muted,false,false);
-        join=Btn(482,21,144,35,false,Join,false);
-        language.DropDownStyle=ComboBoxStyle.DropDownList;
-        language.Items.AddRange(new object[]{"简体中文","English"});
-        language.FlatStyle=FlatStyle.Flat;
-        language.ForeColor=navy;
-        Place(language,772,25,117,28);
-        launch=Btn(637,21,122,35,true,delegate{
+        logo=Palette.Logo();
+        Disposed+=delegate{logo.Dispose();windowIcon.Dispose();rowFont.Dispose();smallFont.Dispose();};
+        var title=Caption("",83,8,126,35,17,Color.White,true,false);
+        var badge=Caption("MOD  v1.2.6",214,17,78,20,8,navy,true,false);
+        badge.BackColor=Palette.Orange;
+        badge.TextAlign=ContentAlignment.MiddleCenter;
+        Caption("ALL PASSENGERS BUCKLE UP   /   DEMO",85,43,266,22,8.25f,Palette.Pale,true,false);
+        join=Btn(510,18,150,40,false,Join,Glyph.Link,false);
+        launch=Btn(670,18,138,40,true,delegate{
             if(game!=null && !game.Ended){Tell(Ui.Pick("游戏已启动，请切换到游戏。","Switch to the running game."));return;}
             Process.Start(new ProcessStartInfo("steam://rungameid/"+SteamInstall.AppId){UseShellExecute=true});
             retry=DateTime.MinValue;
             Tell(Ui.Pick("已请求 Steam 启动游戏。联机请创建好友房，可先组队再到机场手动读档。","Steam launch requested. Host a friends lobby, gather the crew and load manually at the airport."));
-        },false);
-        score=Caption("",42,85,672,28,12,navy,true);
-        guide=Caption("",42,113,682,22,9,muted);
-        record=Btn(732,91,136,38,true,SaveNow);
+        },Glyph.Plane,false);
+        language=Place(new SoftButton{BackColor=BackColor,Symbol=Glyph.Globe,Font=Typeface(9,true)},818,18,110,40);
+        language.AccessibleName="切换语言 / Switch language";
+        status=Caption("",59,86,678,30,12,Color.White,true);
+        score=Caption("",40,114,700,29,10.5f,Color.White,true);
+        guide=Caption("",40,116,700,26,9.5f,Palette.Pale);
+        status.BackColor=score.BackColor=guide.BackColor=Palette.Panel;
+        record=Btn(752,94,156,40,true,SaveNow,Glyph.Save);
+        record.BackColor=Palette.Panel;
         auto.Checked=true;
-        Place(auto,46,151,217,33);
-        Place(pin,284,151,202,33);
-        Place(chat,510,151,358,33);
-        foreach(var box in new[]{auto,pin,chat})box.BackColor=Color.White;
-        local=Caption("",39,223,127,31,11,navy,true);
-        var refresh=Btn(168,222,70,30,false,delegate{
+        Place(auto,40,157,234,33);
+        Place(pin,315,157,222,33);
+        Place(chat,575,157,337,33);
+        foreach(var box in new[]{auto,pin,chat})box.BackColor=Palette.Panel;
+        local=Caption("",36,222,131,35,11,navy,true);
+        var refresh=Btn(168,224,78,33,false,delegate{
             if(game==null)nextSearch=retry=DateTime.MinValue;
             RefreshList(Current==null?null:Current.Path);
-        });
-        var folder=Btn(245,222,104,30,false,delegate{Process.Start(inTrash?Trash:Saves);});
-        Field(search,50,271,186,22);
+        },Glyph.Refresh);
+        var folder=Btn(253,224,103,33,false,delegate{Process.Start(inTrash?Trash:Saves);},Glyph.Folder);
+        Field(search,67,278,181,21);
         search.AccessibleName="搜索存档 / Search saves";
         search.MaxLength=120;
         search.TextChanged+=delegate{
             if(!changingSearch)FilterList(Current==null?null:Current.Path);
         };
-        trashButton=Btn(254,263,95,34,false,delegate{RefreshList(null,true,!inTrash);});
-        list.BackColor=Color.White;
+        trashButton=Btn(266,270,90,35,false,delegate{RefreshList(null,true,!inTrash);},Glyph.Trash);
+        trashButton.Quiet=true;
+        list.BackColor=Palette.Paper;
         list.BorderStyle=BorderStyle.None;
         list.IntegralHeight=false;
         list.DrawMode=DrawMode.OwnerDrawFixed;
         list.DrawItem+=DrawSave;
-        Place(list,32,306,322,240);
+        list.ItemHeight=Px(RowHeight);
+        Place(list,30,Perforation+8,332,4*RowHeight);
+        list.Height=4*list.ItemHeight;
         list.SelectedIndexChanged+=delegate{if(!refreshing)ShowSlot();};
         list.DoubleClick+=delegate{if(!inTrash && Current!=null && pending==null)Run(Restore);};
-        dayLabel=Caption("",400,220,118,38,13,navy,true);
-        Field(saveTitle,530,230,327,22);
+        dayLabel=Caption("",437,221,102,40,13,navy,true);
+        Field(saveTitle,553,232,343,22);
         saveTitle.AccessibleName="存档名称 / Save name";
         saveTitle.MaxLength=80;
         saveTitle.TextChanged+=EditChanged;
         saveTitle.KeyDown+=delegate(object source,KeyEventArgs e){
             if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;FlushEdits();}
         };
-        selectedTime=Caption("",640,284,229,24,9,muted);
+        selectedTime=Caption("",683,294,225,23,9,muted);
         selectedTime.TextAlign=ContentAlignment.MiddleRight;
-        figures=Caption("",401,260,468,25,10,navy);
-        detail=Caption("",401,284,238,24,9,muted);
-        var crewTitle=Caption("",401,319,140,27,10,navy,true);
-        crewHint=Caption("",547,320,320,25,9,muted);
+        figures=Caption("",406,262,502,26,10.25f,navy,true);
+        detail=Caption("",406,294,277,23,9,muted);
+        crewTitle=Caption("",406,326,142,28,10,navy,true);
+        crewHint=Caption("",556,327,352,26,9,muted);
         crewHint.TextAlign=ContentAlignment.MiddleRight;
-        Field(friends,413,357,444,22);
+        Field(friends,417,363,480,21);
         friends.MaxLength=8192;
         friends.AccessibleName="共玩好友 / Played with";
-        var memoTitle=Caption("",401,387,140,27,10,navy,true);
-        editStatus=Caption("",547,388,320,25,9,muted);
+        memoTitle=Caption("",406,390,142,28,10,navy,true);
+        editStatus=Caption("",556,391,352,27,9,muted);
         editStatus.TextAlign=ContentAlignment.MiddleRight;
         memo.Multiline=true;
         memo.AcceptsReturn=true;
         memo.ScrollBars=ScrollBars.Vertical;
         memo.MaxLength=4000;
         memo.AccessibleName="存档备注 / Notes";
-        Field(memo,413,425,444,58);
+        Field(memo,417,426,480,53);
         friends.TextChanged+=EditChanged;
         memo.TextChanged+=EditChanged;
         writeTimer.Tick+=delegate{FlushEdits();};
-        slotHint=Caption("",401,490,468,22,8.5f,muted);
-        duplicate=Btn(402,513,119,36,false,Duplicate);
-        remove=Btn(530,513,112,36,false,ManageTrash);
-        recover=Btn(705,513,163,36,true,Restore);
-        var saveLabel=Caption("",42,592,101,28,9,muted);
-        var linkLabel=Caption("",488,592,137,28,9,muted);
-        Field(saveKey,156,597,196,21);
-        Field(linkKey,638,597,218,21);
+        slotHint=Caption("",406,489,502,25,8.75f,muted);
+        duplicate=Btn(406,520,120,38,false,Duplicate,Glyph.Copy);
+        remove=Btn(536,520,99,38,false,ManageTrash,Glyph.Trash);
+        recover=Btn(734,520,174,38,true,Restore,Glyph.Load);
+        emptyList=Caption("",45,387,302,48,10,muted);
+        emptyTitle=Caption("",410,368,494,38,15,navy,true);
+        emptyHint=Caption("",412,410,490,54,10,muted);
+        emptyList.TextAlign=emptyTitle.TextAlign=emptyHint.TextAlign=ContentAlignment.MiddleCenter;
+        ShowEditor(false);
+        var saveLabel=Caption("",40,599,133,31,9.5f,Color.White,true);
+        var linkLabel=Caption("",490,599,140,31,9.5f,Color.White,true);
+        saveLabel.BackColor=linkLabel.BackColor=Palette.Panel;
+        Field(saveKey,186,605,250,22);
+        Field(linkKey,643,605,253,22);
         foreach(var box in new[]{saveKey,linkKey}){
             box.ReadOnly=true;
+            box.BackColor=Palette.Night;
+            box.ForeColor=Palette.Pale;
+            box.TextAlign=HorizontalAlignment.Center;
+            box.Font=Typeface(10,true);
             box.KeyDown+=CaptureShortcut;
         }
-        note=Caption(Ui.Pick("快捷键在游戏前台生效。","Shortcuts work while the game has focus."),25,636,864,33,9,muted,false,false);
+        note=Caption(Ui.Pick("快捷键在游戏前台生效。","Shortcuts work while the game has focus."),22,643,704,31,9,Palette.Pale,false,false);
+        buildLabel=Caption("",727,643,199,31,8.5f,Palette.Pale,true,false);
+        buildLabel.TextAlign=ContentAlignment.MiddleRight;
         floating=new FloatingLog(this);
         updateLabels=delegate {
-            Text=Ui.Pick("飞行日志","FlightLog")+"  1.2.5   /   ALL PASSENGERS BUCKLE UP Demo";
+            Text=Ui.Pick("飞行日志","FlightLog")+"  1.2.6   /   ALL PASSENGERS BUCKLE UP Demo";
             title.Text=Ui.Pick("飞行日志","FlightLog");
             crewTitle.Text=Ui.Pick("共玩好友","Played with");
             crewHint.Text=CrewHint();
             memoTitle.Text=Ui.Pick("存档备注","Notes");
             syncing=true;
-            language.SelectedIndex=Ui.English?1:0;
+            language.Text=Ui.Pick("English","简体中文");
             pin.Checked=preferences.Floating;
             chat.Checked=preferences.Chat;
             syncing=false;
             pin.Text=Ui.Pick("悬浮日志窗","Floating log");
-            chat.Text=Ui.Pick("发送存档提示到游戏聊天（全队可见）","Send save notices to crew chat");
+            chat.Text=Ui.Pick("向机组聊天发送存读档提示","Send save notices to crew chat");
             auto.Text=Ui.Pick("在机场自动存档","Airport autosave");
             record.Text=Ui.Pick("保存进度","Save progress");
             join.Text=Ui.Pick("复制好友链接","Copy friend link");
@@ -263,10 +345,10 @@ class Panel : Form {
             launch.Text=Ui.Pick("启动游戏","Start game");
             duplicate.Text=Ui.Pick("创建副本","Duplicate");
             refresh.Text=Ui.Pick("刷新", "Refresh");
-            folder.Text=Ui.Pick("打开文件夹", "Open folder");
+            folder.Text=Ui.Pick("打开目录", "Folder");
         };
         updateLabels();
-        language.SelectedIndexChanged+=UpdateOptions;
+        language.Click+=UpdateOptions;
         pin.CheckedChanged+=UpdateOptions;
         chat.CheckedChanged+=UpdateOptions;
         record.Enabled=recover.Enabled=join.Enabled=duplicate.Enabled=remove.Enabled=false;
@@ -277,11 +359,6 @@ class Panel : Form {
             SetKeys(!busy && previous!=null && InGame() && CanUseShortcuts());
         };
         Shown+=delegate{
-            scale=ClientSize.Width/912f;
-            // Native controls can scale their heights twice when inherited fonts change.
-            list.ItemHeight=Px(60);
-            list.Height=4*list.ItemHeight;
-            memo.Height=Px(58);
             var area=Screen.FromControl(this).WorkingArea;
             if(Height>area.Height || Width>area.Width){
                 AutoScrollMinSize=ClientSize;
@@ -303,7 +380,7 @@ class Panel : Form {
         };
         FormClosed+=delegate{
             paths.Dispose();
-            writeTimer.Dispose();rowFont.Dispose();smallFont.Dispose();
+            writeTimer.Dispose();
             timer.Dispose();
             focusTimer.Dispose();
             SetKeys(false);
@@ -356,9 +433,13 @@ class Panel : Form {
         crewHint.Text=CrewHint();
         duplicate.Enabled=!readOnly;
         remove.Text=inTrash?Ui.Pick("还原存档","Restore"):Ui.Pick("删除","Delete");
-        ((SoftButton)remove).Danger=!inTrash;
+        remove.Danger=!inTrash;
+        remove.Symbol=inTrash?Glyph.Back:Glyph.Trash;
+        remove.Left=AutoScrollPosition.X+Px(inTrash?406:536);
+        trashButton.Symbol=inTrash?Glyph.Back:Glyph.Trash;
         remove.Enabled=s!=null;
-        duplicate.Visible=!inTrash;
+        ShowEditor(s!=null);
+        if(empty)ShowEmptyHint();
         saveTitle.ReadOnly=friends.ReadOnly=memo.ReadOnly=readOnly;
         string name=s==null?"":s.Info.Title;
         if(saveTitle.Text!=name)saveTitle.Text=name;
@@ -368,20 +449,32 @@ class Panel : Form {
         if(friends.Text!=names)friends.Text=names;
         if(memo.Text!=notes)memo.Text=notes;
         loading=false;
-        dayLabel.Text=s!=null?s.Day:search.Text.Trim().Length!=0?Ui.Pick("无匹配","No match"):
-            inTrash?Ui.Pick("暂无记录","Empty"):Ui.Pick("暂无存档","No saves");
+        dayLabel.Text=s==null?"":s.Day;
         selectedTime.Text=s==null?"":s.Kind+"    "+s.Time.ToString("yyyy/MM/dd  HH:mm:ss");
-        figures.Text=s==null?"":String.Format(Ui.Pick("现金 {0:N0}      配额 {1:N0} / {2:N0}      剩余 {3} 班",
-            "Cash {0:N0}    Quota {1:N0} / {2:N0}    Flights left {3}"),s.C.Money,s.C.Earned,s.C.Quota,s.C.Left);
-        slotHint.Text=s==null?(search.Text.Trim().Length>0?Ui.Pick("清空搜索框可查看全部记录。","Clear the search to see all saves."):
-            inTrash?Ui.Pick("回收站为空。","Trash is empty."):Ui.Pick("在游戏中保存进度即可新增存档。","Save progress in the game to create a save.")):
-            inTrash?Ui.Pick("还原后可继续编辑和读取。","Restore this save to edit or load it."):
+        figures.Text=s==null?"":String.Format(Ui.Pick("现金  ${0:N0}        配额  {1:N0} / {2:N0}        剩余  {3} 班",
+            "Cash  ${0:N0}      Quota  {1:N0} / {2:N0}      Flights left  {3}"),s.C.Money,s.C.Earned,s.C.Quota,s.C.Left);
+        slotHint.Text=s==null?"":inTrash?Ui.Pick("还原后可继续编辑和读取。","Restore this save to edit or load it."):
             s.C.AirportText+(s.Partial?Ui.Pick(" · 当班重飞"," · Replay flight"):"");
         detail.Text=s==null?"":s.C.Detail;
         editStatus.ForeColor=s!=null && s.Info.Damaged?Color.Firebrick:muted;
         editStatus.Text=s==null?"":s.Info.Damaged?Ui.Pick("备注文件读取失败","Could not read notes"):
             inTrash?Ui.Pick("只读","Read only"):Ui.Pick("编辑后自动保存","Edits save automatically");
         UpdateRequest();
+    }
+    void ShowEmptyHint(){
+        if(!String.IsNullOrWhiteSpace(search.Text)){
+            emptyList.Text=Ui.Pick("未找到记录","No results");
+            emptyTitle.Text=Ui.Pick("没有匹配的存档","No matching saves");
+            emptyHint.Text=Ui.Pick("在搜索框按 Esc 清空搜索，或换个关键词。","Press Esc in the search box or try a different keyword.");
+        }else if(inTrash){
+            emptyList.Text=Ui.Pick("暂无删除记录","No deleted saves");
+            emptyTitle.Text=Ui.Pick("回收站为空","Trash is empty");
+            emptyHint.Text=Ui.Pick("删除的存档会保存在这里，可随时还原。","Deleted saves appear here until you restore them.");
+        }else{
+            emptyList.Text=Ui.Pick("暂无本地存档","No local saves");
+            emptyTitle.Text=Ui.Pick("准备首次执飞","Ready for your first flight");
+            emptyHint.Text=String.Format(Ui.Pick("进入机场后点击「保存进度」，\n或在游戏中按 {0}。","At the airport, choose Save progress\nor press {0} in the game."),Preferences.Label(preferences.SaveKey));
+        }
     }
     void SaveProgress(Scene scene,bool automatic){
         bool incomplete=false;
@@ -402,7 +495,8 @@ class Panel : Form {
         else Tell(scene.AtDesk?Ui.Pick("已保存机场进度。", "Airport progress saved."):Ui.Pick("已保存经营数值。读档会回到机场，当前航班须重飞。", "Progress saved. Replay this flight from the airport when you load."));
     }
     void UpdateRequest(){
-        recover.Visible=!inTrash || pending!=null;
+        recover.Visible=(!inTrash && Current!=null) || pending!=null;
+        recover.Symbol=pending==null?Glyph.Load:Glyph.Cancel;
         recover.Enabled=pending!=null || (!inTrash && Current!=null);
         recover.Text=pending==null?Ui.Pick("读取选中存档", "Load selected"):Ui.Pick("取消预约读档", "Cancel restore");
         if(pending!=null){
@@ -410,8 +504,6 @@ class Panel : Form {
                 Ui.Pick("多人在场，预约不会执行。请取消预约，再在新局机场手动读档。","Crew present. Cancel the queue and load manually at the new airport."):
                 String.Format(Ui.Pick("已预约第 {0} 天，等待独自进入新局机场。剩余 {1} 分钟，可随时取消。", "Day {0} queued. Enter the new airport alone within {1} min."),
                 pending.Progress.Day,Math.Max(1,(int)Math.Ceiling((pending.Expires-DateTime.UtcNow).TotalMinutes)));
-        }else if(waitingForGame && installDir!=null){
-            guide.Text=Ui.Pick("游戏目录  ","Game folder  ")+installDir;
         }else if(previous==null){
             guide.Text=Ui.Pick("单人可预约读档。联机可先在大厅组队，进第 1 天机场后由房主手动读档。", "Queue a solo load or gather your crew and load manually at the day 1 airport.");
         }else if(!previous.AtDesk && !previous.Staging){
@@ -437,7 +529,7 @@ class Panel : Form {
                 if(slot.Path==focus)list.SelectedItem=slot;
             }
             if(Current==null && list.Items.Count>0)list.SelectedIndex=0;
-            local.Text=(inTrash?Ui.Pick("回收站","Trash"):Ui.Pick("存档","Saves"))+"  "+
+            local.Text=(inTrash?Ui.Pick("回收站","Trash"):Ui.Pick("本地存档","Saves"))+"  "+
                 list.Items.Count+(terms.Length==0?"":" / "+slots.Count);
             ShowSlot();
         }finally{refreshing=false;list.EndUpdate();}
@@ -496,7 +588,7 @@ class Panel : Form {
         Tell(Ui.Pick("已移到回收站，点击「回收站」可以还原。","Moved to Trash. Open Trash to restore it."));
     }
     void Tell(string message,bool warn=false){
-        note.ForeColor=warn?Color.FromArgb(158,61,29):teal;
+        note.ForeColor=warn?Color.FromArgb(255,164,127):Palette.Mint;
         note.Text=DateTime.Now.ToString("HH:mm:ss")+"   "+message;
     }
     void Run(Action action){
@@ -541,22 +633,28 @@ class Panel : Form {
         installDir=directory;
         paths.SetToolTip(launch,directory);
         paths.SetToolTip(status,directory);
+        paths.SetToolTip(buildLabel,directory);
     }
     void CheckInstall(){
         // Disconnected libraries can be slow. Never block process detection on them.
         if(installSearch!=null && installSearch.IsCompleted){
             if(installSearch.IsFaulted)Debug.WriteLine(installSearch.Exception);
-            ShowInstall(installSearch.Status==TaskStatus.RanToCompletion?installSearch.Result:null);
+            var result=installSearch.Status==TaskStatus.RanToCompletion?installSearch.Result:null;
+            installedBuild=result==null?null:result.Item2;
+            ShowInstall(result==null?null:result.Item1);
             installSearch=null;
         }
         if(installSearch==null && DateTime.UtcNow>=nextSearch){
             nextSearch=DateTime.UtcNow.AddMinutes(1);
-            installSearch=Task.Run(()=>SteamInstall.Find());
+            installSearch=Task.Run(()=>{
+                string dir=SteamInstall.Find();
+                return Tuple.Create(dir,SteamInstall.InstalledBuild(dir));
+            });
         }
         status.Text=installDir!=null?Ui.Pick("已找到 Demo · 启动后自动连接","Demo found · Auto-connect on launch"):
             installSearch!=null?Ui.Pick("正在查找 Steam 游戏库…","Checking Steam libraries…"):
             Ui.Pick("等待游戏启动 · 启动后自动识别","Waiting for the game to start");
-        score.Text=pending!=null?pending.Progress.Caption:Ui.Pick("点击「启动游戏」或从 Steam 启动，无需设置路径","Start the game here or via Steam. No setup needed.");
+        score.Text=pending!=null?pending.Progress.Caption:"";
     }
     void Poll(){
         if(busy)return;
@@ -612,12 +710,20 @@ class Panel : Form {
         }catch(Exception e){
             SetKeys(false);previous=null;record.Enabled=join.Enabled=false;
             status.Text=e.Message;
-            score.Text=pending!=null?pending.Progress.Caption:Ui.Pick("可在游戏中途打开工具，联机请由房主保存。", "Open during a flight. Only the host can save online.");
+            score.Text=pending!=null?pending.Progress.Caption:"";
         }finally{
             if(waitingForGame)CheckInstall();
             launch.Enabled=game==null && waitingForGame;
             UpdateRequest();
-            if(pending!=null && previous!=null && !previous.CanLoad)score.Text=previous.LoadHint;
+            bool hasScore=score.Text.Length>0;
+            score.Visible=hasScore;
+            int scroll=AutoScrollPosition.Y;
+            status.SetBounds(status.Left,scroll+Px(hasScore?80:86),status.Width,Px(hasScore?26:30));
+            score.SetBounds(score.Left,scroll+Px(105),score.Width,Px(22));
+            guide.SetBounds(guide.Left,scroll+Px(hasScore?127:116),guide.Width,Px(hasScore?21:26));
+            string build=game==null?installedBuild:game.Build;
+            buildLabel.Text=build==null?"STEAM  /  DEMO":"DEMO   /   BUILD  "+build;
+            Invalidate(new Rectangle(Px(38),Px(86)+scroll,Px(16),Px(30)));
         }
     }
     void SaveNow(){
@@ -700,7 +806,7 @@ class Panel : Form {
     void UpdateOptions(object sender,EventArgs args){
         if(syncing)return;
         var next=preferences.Copy();
-        next.Language=language.SelectedIndex==1?"en":"zh";
+        if(sender==language)next.Language=Ui.English?"zh":"en";
         next.Floating=pin.Checked;
         next.Chat=chat.Checked;
         Run(delegate{
@@ -741,6 +847,7 @@ class Panel : Form {
             next.Save();
             preferences=next;
             updateLabels();
+            if(empty)ShowEmptyHint();
             Tell(actions==null?Ui.Pick("快捷键已保存。","Shortcut saved."):
                 Ui.Pick("已保存组合键。主键也用于游戏操作 ","Saved. Base key also used by ")+actions,actions!=null);
         });
