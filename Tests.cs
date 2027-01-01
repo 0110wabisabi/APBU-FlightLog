@@ -130,6 +130,26 @@ class Tests {
     rejected=false;
     try{Career.Read(path);}catch(InvalidDataException){rejected=true;}
     Test(rejected,"manifest corruption detected");
+
+    // Fixed output of the released v1.2.5 writer for Sample() and the day 6
+    // fixture above. A round trip with only the current encoder can miss drift.
+    TestV125Save(dir,"TJC1",Sample(),
+        "VEpDMTI3NDcyMDI5pAEAAAEAAADcBQAAigIAAAIAAAAAAAAAAgAAALumT3TxMRIh"+
+        "UpvBxa8vhYjCLwExka9KpSabH9GOfEML");
+    TestV125Save(dir,"TJC2",target,
+        "VEpDMjI3NDcyMDI5eAUAAAEAAABqGAAAFywAAAEAAAABAAAABgAAANH7+o0DDAQA"+
+        "CgUBDKU4AQADDAAAUnoBAAFVUbVUE/cs9Jgs/Pna8e9077xW+cDpIH4D/x3dplxT");
+ }
+ static void TestV125Save(string dir,string format,Career expected,string base64){
+    var bytes=Convert.FromBase64String(base64);
+    string folder=Path.Combine(dir,Path.GetRandomFileName());
+    Directory.CreateDirectory(folder);
+    string path=Path.Combine(folder,"v1.2.5-"+format+".tjs");
+    File.WriteAllBytes(path,bytes);
+    var loaded=Career.Read(path);
+    Test(loaded.Same(expected),"read v1.2.5 "+format+" progress and manifest");
+    var saved=loaded.Save(folder,false);
+    Test(File.ReadAllBytes(saved).SequenceEqual(bytes),"preserve v1.2.5 "+format+" bytes");
  }
  static string FakeGame(string root){
     string image=Path.Combine(root,Game.ImageRelative);
