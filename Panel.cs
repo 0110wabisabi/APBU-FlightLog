@@ -426,6 +426,12 @@ class Panel : Form {
             return;
         }
         var s=Current;
+        // WinForms retains undo history when two saves have the same field value.
+        if(editing!=null && (s==null || editing.Path!=s.Path)){
+            saveTitle.ClearUndo();
+            friends.ClearUndo();
+            memo.ClearUndo();
+        }
         editing=s;
         loading=true;
         bool readOnly=s==null || inTrash || s.Info.Damaged;
